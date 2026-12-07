@@ -115,8 +115,10 @@ class TestPrivateEnvWrites(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / ".env"
             target.write_text("TOKEN=secret\n", encoding="utf-8")
-            with patch("config.os.name", "nt"), patch("config.shutil.which", return_value="icacls"), patch(
-                "config.subprocess.run", side_effect=fake_run
+            with patch("config._on_windows", return_value=True), patch(
+                "config.shutil.which", return_value="icacls"
+            ), patch("config.subprocess.run", side_effect=fake_run), patch.dict(
+                os.environ, {"USERNAME": "tester", "USERDOMAIN": "TESTDOMAIN"}, clear=False
             ):
                 self.assertTrue(restrict_to_owner(target))
         argv = seen["cmd"]
@@ -125,6 +127,7 @@ class TestPrivateEnvWrites(unittest.TestCase):
         self.assertIn("/inheritance:r", argv, "наследование ACE никто не снимает")
         self.assertIn("/grant:r", argv)
         self.assertTrue(argv[-1].endswith(":F"), f"доступ выдаётся не текущему аккаунту: {argv}")
+        self.assertIn("TESTDOMAIN", argv[-1], "grantee без домена — icacls возьмёт не того пользователя")
         self.assertFalse(seen["kwargs"].get("shell", False), "icacls запускается через оболочку")
 
     def test_posix_branch_never_spawns_a_process(self) -> None:

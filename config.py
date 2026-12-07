@@ -43,6 +43,15 @@ def windows_account() -> str:
     return f"{domain}\\{name}" if domain and domain.upper() != name.upper() else name
 
 
+def _on_windows() -> bool:
+    """Единственная точка, где решение «Windows» принимается вслух.
+
+    os.name напрямую не подменяют: pathlib читает его при каждом вызове Path(), и подмена
+    устроила бы WindowsPath на Linux с NotImplementedError.
+    """
+    return os.name == "nt"
+
+
 def restrict_to_owner(path: str | Path) -> bool:
     """Оставить доступ к файлу только у текущего аккаунта.
 
@@ -51,7 +60,7 @@ def restrict_to_owner(path: str | Path) -> bool:
     False означает «не проверилось» — сообщать об этом месте как о защищённом нельзя.
     """
     target = Path(path)
-    if os.name != "nt":
+    if not _on_windows():
         os.chmod(target, 0o600)
         return True
     icacls = shutil.which("icacls")
@@ -75,7 +84,7 @@ def private_file_is_owner_only(path: str | Path) -> bool:
     target = Path(path)
     if not target.exists():
         return True
-    if os.name != "nt":
+    if not _on_windows():
         return (target.stat().st_mode & 0o077) == 0
     icacls = shutil.which("icacls")
     if icacls is None:
