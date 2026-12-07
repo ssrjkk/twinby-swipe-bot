@@ -1,14 +1,17 @@
 import json
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from config import settings
 from core.base_client import CandidateProfile
 from database.models import Base, ChatMessageRecord, DialogueThread, SwipeDecision, SwipeRecord
+
+logger = logging.getLogger(__name__)
 
 
 class DatabaseManager:
@@ -22,12 +25,24 @@ class DatabaseManager:
     async def init_db(self) -> None:
         async with self.engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            if self.engine.dialect.name == "sqlite":
+                # Старый UNIQUE(target_user_id) терял анкеты на второй платформе.
+                await conn.execute(text("DROP INDEX IF EXISTS ix_swipe_history_target_user_id"))
+                await conn.execute(
+                    text(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS ix_swipe_platform_user "
+                        "ON swipe_history (platform, target_user_id)"
+                    )
+                )
 
-    async def is_already_swiped(self, target_user_id: str) -> bool:
+    async def is_already_swiped(self, target_user_id: str, platform: str | None = None) -> bool:
         async with self.session_factory() as session:
             stmt = select(SwipeRecord.id).where(SwipeRecord.target_user_id == target_user_id)
+            if platform is not None:
+                stmt = stmt.where(SwipeRecord.platform == platform)
             res = await session.execute(stmt)
             return res.scalar_one_or_none() is not None
+
 
     async def save_swipe(
         self,
@@ -60,6 +75,31 @@ class DatabaseManager:
                 await session.commit()
             except IntegrityError:
                 await session.rollback()
+                logger.warning(
+                    "Свайп не записан как дубликат: platform=%s user_id=%s",
+                    profile.platform,
+                    profile.user_id,
+                )
+
+    async def mark_match(self, platform: str, target_user_id: str) -> bool:
+        """Визор-режим видит мэтч только на следующем кадре — там же и проставляется.
+
+        :return: True, если найден и помечен незакрытый лайк этой пары.
+        """
+        async with self.session_factory() as session:
+            stmt = (
+                update(SwipeRecord)
+                .where(
+                    SwipeRecord.platform == platform,
+                    SwipeRecord.target_user_id == target_user_id,
+                    SwipeRecord.decision == SwipeDecision.LIKE.value,
+                    SwipeRecord.is_match.is_(False),
+                )
+                .values(is_match=True)
+            )
+            res = await session.execute(stmt)
+            await session.commit()
+            return res.rowcount > 0
 
     async def get_today_likes_count(self) -> int:
         today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).replace(tzinfo=None)

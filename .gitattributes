@@ -1,0 +1,26 @@
+# Байт-идентичность лендинга проверяется тестами (index.html и web/static/index.html),
+# поэтому нормализация переносов строк должна быть предсказуемой на любой ОС.
+* text=auto eol=lf
+
+*.html text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.toml text eol=lf
+*.sh text eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+
+.gitignore text eol=lf
+.gitattributes text eol=lf
+LICENSE text eol=lf
+Dockerfile text eol=lf
+Makefile text eol=lf
+.env.example text eol=lf

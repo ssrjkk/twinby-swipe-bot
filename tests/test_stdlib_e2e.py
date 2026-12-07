@@ -260,8 +260,8 @@ class TestHeart3Comprehensive(unittest.TestCase):
 
                 class _DB:
                     def __init__(self): self.s, self.t, self.m = [], {}, {}
-                    async def is_already_swiped(self, u): return u in self.s
-                    async def save_swipe(self, profile, *a, **kw): self.s.append(profile.user_id)
+                    async def is_already_swiped(self, u, platform=None): return (platform, u) in self.s
+                    async def save_swipe(self, profile, *a, **kw): self.s.append((profile.platform, profile.user_id))
                     async def get_today_likes_count(self): return 0
                     async def get_or_create_thread(self, thread_key, girl_name, platform="twinby", profile_context="", visual_hooks=None):
                         if thread_key not in self.t:

@@ -1,5 +1,6 @@
 import asyncio
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -78,6 +79,94 @@ class TestPrivateEnvWrites(unittest.TestCase):
             self.assertEqual(text.splitlines()[-1], "LLM_API_KEY=firstsecond")
             if os.name != "nt":
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+
+class TestEnterpriseComposeHardening(unittest.TestCase):
+    """Стек docker-compose.enterprise.yml обязан падать сразу и по-человечески, а не креш-лупом."""
+
+    def setUp(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        self.compose = (root / "docker-compose.enterprise.yml").read_text(encoding="utf-8")
+        self.env_example = (root / ".env.example").read_text(encoding="utf-8")
+
+    def test_no_committed_service_password(self) -> None:
+        self.assertNotIn("heart3_secret_password", self.compose)
+        self.assertIn("${POSTGRES_PASSWORD:?", self.compose)
+
+    def test_public_bind_requires_a_token(self) -> None:
+        # 0.0.0.0 без WEB_API_TOKEN = RuntimeError в main и вечный restart: unless-stopped.
+        self.assertIn("${WEB_API_TOKEN:?", self.compose)
+
+    def test_published_ports_stay_on_loopback(self) -> None:
+        bare = [m for m in re.findall(r'-\s*"([^"]+)"', self.compose) if re.fullmatch(r"\d+:\d+", m)]
+        self.assertEqual(bare, [], f"порты наружу без 127.0.0.1: {bare}")
+
+    def test_env_example_documents_the_required_vars(self) -> None:
+        for var in ("POSTGRES_PASSWORD", "WEB_API_TOKEN"):
+            self.assertIn(var, self.env_example, f"{var} нужен docker-compose, но не описан в .env.example")
+
+
+class TestPanelAndBotSecretHandling(unittest.TestCase):
+    """Токен сравнивается постоянно по времени, метрики не торчат наружу, секреты не светятся."""
+
+    def test_token_check_uses_constant_time_compare(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        src = (root / "web/api.py").read_text(encoding="utf-8")
+        self.assertIn("import hmac", src)
+        self.assertIn("hmac.compare_digest", src)
+        self.assertNotIn("supplied != expected", src)
+        self.assertNotIn("token != expected", src)
+
+    def test_metrics_server_listens_on_loopback(self) -> None:
+        from core import metrics
+
+        with patch.object(metrics, "start_http_server") as started:
+            metrics.start_metrics_server(9999)
+        self.assertEqual(started.call_args.args[0], 9999)
+        addr = (started.call_args.kwargs.get("addr") or "").strip()
+        self.assertIn(addr, {"127.0.0.1", "::1", "localhost"}, f"метрики открыты на {addr!r}")
+
+    def test_masked_key_reveals_at_most_four_chars(self) -> None:
+        from ai.universal_llm import mask_api_key
+
+        masked = mask_api_key("sk-proj-PrivateSecret12345")
+        self.assertNotIn("Secret", masked)
+        self.assertLessEqual(len(masked.replace("*", "")), 4)
+
+    def test_bot_errors_do_not_quote_internals(self) -> None:
+        import asyncio
+
+        from bot.telegram import cmd_step
+        from core.worker import SwipeWorker
+        from database.repository import DatabaseManager
+        from filters.engine import ProfileFilterEngine
+
+        sent: list[str] = []
+
+        class _Msg:
+            text = "/step"
+            reply_markup = None
+
+            async def answer(self, text: str, **kw) -> None:
+                sent.append(text)
+
+        worker = SwipeWorker(
+            db=DatabaseManager(db_url="sqlite+aiosqlite:///:memory:"),
+            filter_engine=ProfileFilterEngine(),
+            mode="ui_vision",
+            platform="twinby",
+            dry_run=True,
+        )
+
+        async def boom() -> dict:
+            raise RuntimeError("Oшибка в /home/user/secrets: token=abc")
+
+        worker.process_single_visual_screen = boom
+        asyncio.run(cmd_step(_Msg(), worker))
+        self.assertEqual(len(sent), 1)
+        self.assertNotIn("secrets", sent[0])
+        self.assertNotIn("abc", sent[0])
+        self.assertNotIn("/home/user", sent[0])
 
 
 if __name__ == "__main__":

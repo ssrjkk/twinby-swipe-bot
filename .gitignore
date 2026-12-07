@@ -15,3 +15,9 @@ build/
 *.db
 *.db-wal
 *.db-shm
+
+# артефакты покрытия: CI считает его на месте, в дерево они не коммитятся
+.coverage
+.coverage.*
+htmlcov/
+coverage.json

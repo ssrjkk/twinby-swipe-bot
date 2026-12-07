@@ -1,7 +1,7 @@
 from datetime import datetime
 from enum import Enum
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -16,10 +16,14 @@ class SwipeDecision(str, Enum):
 
 class SwipeRecord(Base):
     __tablename__ = "swipe_history"
+    # Кандидат уникален в пределах своей платформы: один и тот же человек в двух
+    # приложениях — два разных свайпа, а не дубликат.
+    __table_args__ = (Index("ix_swipe_platform_user", "platform", "target_user_id", unique=True),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     platform: Mapped[str] = mapped_column(String(32), default="twinby", index=True)
-    target_user_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    target_user_id: Mapped[str] = mapped_column(String(64), index=True)
+
     name: Mapped[str] = mapped_column(String(128))
     age: Mapped[int] = mapped_column(Integer)
     compatibility: Mapped[int] = mapped_column(Integer)

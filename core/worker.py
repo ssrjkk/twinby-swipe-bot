@@ -73,6 +73,7 @@ class SwipeWorker:
         self._is_running = False
         self._task: asyncio.Task[None] | None = None
         self._last_seen_ui_id: str | None = None
+        self._pending_match: tuple[CandidateProfile, float, str] | None = None
         self.last_screenshot_bytes: bytes | None = None
         self.last_verdict: dict | None = None
 
@@ -141,6 +142,8 @@ class SwipeWorker:
         if parsed.screen_type in ("match_popup", "promo_popup"):
             logger.info("[Vision] Обнаружен %s — %s", parsed.screen_type, "закрываю попап" if not self.dry_run else "DRY_RUN")
             await event_bus.publish(parsed.screen_type, {"platform": self.platform, "note": parsed.reasoning})
+            if parsed.screen_type == "match_popup" and self._pending_match is not None:
+                await self._confirm_pending_match()
             if not self.dry_run:
                 await self.ui_driver.dismiss_popup(parsed.dismiss_button)
             self.last_verdict = {"screen_type": parsed.screen_type, "reasoning": parsed.reasoning}
@@ -156,7 +159,9 @@ class SwipeWorker:
             self.last_verdict = {"screen_type": parsed.screen_type}
             return self.last_verdict
 
-        if profile.user_id == self._last_seen_ui_id or await self.db.is_already_swiped(profile.user_id):
+        if profile.user_id == self._last_seen_ui_id or await self.db.is_already_swiped(
+            profile.user_id, platform=profile.platform
+        ):
             return {"screen_type": "duplicate", "user_id": profile.user_id}
 
         self._last_seen_ui_id = profile.user_id
@@ -180,7 +185,11 @@ class SwipeWorker:
                 like_button=parsed.like_button,
                 pass_button=parsed.pass_button,
             )
-            self.humanizer.record_action()
+            if action_used is None:
+                action_used = "not_sent"
+                logger.warning("[Driver] %s: действие не дошло до устройства — лимиты не потрачены.", profile.name)
+            else:
+                self.humanizer.record_action()
 
         await self._record_and_emit(
             profile=profile,
@@ -189,6 +198,10 @@ class SwipeWorker:
             reason=reason,
             is_match=False,
             visual_hooks=parsed.visual_hooks,
+        )
+        # Лайк становится мэтчем только если он реально ушёл и следующий кадр подтвердил попап.
+        self._pending_match = (
+            (profile, score, reason) if (is_like and not self.dry_run and action_used != "not_sent") else None
         )
         self.last_verdict = {
             "screen_type": "profile",
@@ -202,6 +215,19 @@ class SwipeWorker:
             "dry_run": self.dry_run,
         }
         return self.last_verdict
+
+    async def _confirm_pending_match(self) -> None:
+        profile, score, reason = self._pending_match
+        self._pending_match = None
+        if not await self.db.mark_match(profile.platform, profile.user_id):
+            logger.warning("[Vision] Мэтч не найден в истории: %s/%s", profile.platform, profile.user_id)
+            return
+        MATCHES_TOTAL.inc()
+        if self.on_match:
+            try:
+                await self.on_match(profile, score, reason)
+            except Exception as exc:
+                logger.warning("Ошибка callback on_match (не критично): %s", exc)
 
     async def _record_and_emit(
         self,
@@ -249,6 +275,29 @@ class SwipeWorker:
             except Exception as exc:
                 logger.warning("Ошибка callback on_match (не критично): %s", exc)
 
+    async def _perform_swipe(self, profile: CandidateProfile, is_like: bool) -> bool:
+        """Отправляет решение в приложение; лимиты тратятся только на реально ушедшее действие.
+
+        :return: is_match по ответу API (в UI-only режиме мэтч подтверждает визор).
+        """
+        spec = GLOBAL_DATING_REGISTRY.get(profile.platform.lower())
+        if spec and spec.driver == AutomationDriverType.UI_DRIVER_ONLY and self.ui_driver:
+            sent = bool(await self.ui_driver.swipe_with_bezier_curve(is_like=is_like))
+            is_match = False
+        else:
+            api_res = await self.client.swipe(profile.user_id, is_like=is_like)
+            sent = True
+            is_match = bool(api_res.get("is_match", False))
+        if sent:
+            self.humanizer.record_action()
+        else:
+            logger.warning(
+                "[Driver] %s: свайп не отправлен (backend=%s) — действие не засчитано.",
+                profile.name,
+                getattr(self.ui_driver, "backend", "?"),
+            )
+        return is_match
+
     async def _run_loop(self) -> None:
         while self._is_running:
             try:
@@ -291,7 +340,7 @@ class SwipeWorker:
                 for profile in candidates:
                     if not self._is_running:
                         break
-                    if await self.db.is_already_swiped(profile.user_id):
+                    if await self.db.is_already_swiped(profile.user_id, platform=profile.platform):
                         continue
 
                     decision, score, reason = await self._evaluate_candidate(profile)
@@ -305,14 +354,7 @@ class SwipeWorker:
                     if self.dry_run:
                         is_match = False
                     else:
-                        spec = GLOBAL_DATING_REGISTRY.get(profile.platform.lower())
-                        if spec and spec.driver == AutomationDriverType.UI_DRIVER_ONLY and self.ui_driver:
-                            await self.ui_driver.swipe_with_bezier_curve(is_like=is_like)
-                            is_match = False
-                        else:
-                            api_res = await self.client.swipe(profile.user_id, is_like=is_like)
-                            is_match = bool(api_res.get("is_match", False))
-                        self.humanizer.record_action()
+                        is_match = await self._perform_swipe(profile, is_like)
 
                     await self._record_and_emit(profile, decision, score, reason, is_match=is_match)
 

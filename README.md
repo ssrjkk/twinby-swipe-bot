@@ -17,6 +17,13 @@ Telegram bot. The full Russian documentation is in [README.ru.md](README.ru.md).
 
 Полная инструкция: [README.ru.md](README.ru.md).
 
+## Tests
+
+`pytest` runs the full suite (131 tests), and 52 of them also run on the standard
+library alone via `python -m unittest discover -s tests -p "test_stdlib_*.py"`. CI
+checks both numbers against the real suite (`python scripts/check_docs_claims.py`)
+and fails below the pinned coverage threshold.
+
 ## Operating modes
 
 - `ui_vision` — Android ADB or Android/iOS Appium; screenshots are analyzed by a VLM.
@@ -48,8 +55,11 @@ needs `.[langgraph]`; Calendar integration needs `.[calendar]`.
 ## Control panel and security
 
 The service exposes a landing page and `/dashboard` on port 8080. Binding outside
-loopback requires `WEB_API_TOKEN`; CORS origins must be explicit. API keys are
-masked in responses, and `.env` writes are restricted to the owner.
+loopback requires `WEB_API_TOKEN`; the token is accepted only in the `X-API-Token`
+header (never in a query string), the live feed uses a single-use 30-second ticket
+from `GET /api/v1/ws-ticket`, and writes from a foreign `Origin` get `403`. CORS
+origins must be explicit. API keys are masked to their last four characters, and
+`.env` writes are restricted to the owner.
 
 Telegram mode requires both `TG_BOT_TOKEN` and a positive `TG_ADMIN_ID`.
 

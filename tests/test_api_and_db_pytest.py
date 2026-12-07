@@ -8,7 +8,7 @@ import asyncio
 import re
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -98,6 +98,156 @@ async def test_sqlite_repository_full_lifecycle() -> None:
     await db.close()
 
 
+def _candidate(platform: str) -> CandidateProfile:
+    return CandidateProfile(
+        platform=platform,
+        user_id="u_shared",
+        name="Аня",
+        age=27,
+        bio="виниловые пластинки",
+        distance_km=4.0,
+        compatibility_score=88,
+        photo_urls=["http://img/2.jpg"],
+    )
+
+
+@pytest.mark.asyncio
+async def test_swipe_history_is_unique_per_platform() -> None:
+    """Тот же человек в двух приложениях — два кандидата, а не дубликат."""
+    db = DatabaseManager(db_url="sqlite+aiosqlite:///:memory:")
+    await db.init_db()
+
+    await db.save_swipe(_candidate("twinby"), SwipeDecision.LIKE, "Score 88", 88.0)
+    assert await db.is_already_swiped("u_shared", platform="twinby") is True
+    assert await db.is_already_swiped("u_shared", platform="mamba") is False
+
+    await db.save_swipe(_candidate("mamba"), SwipeDecision.LIKE, "Score 88", 88.0)
+    rows = await db.get_recent_swipes(10)
+    assert len(rows) == 2, f"вторая платформа потеряла запись: {rows}"
+    assert {r["platform"] for r in rows} == {"twinby", "mamba"}
+
+    # Повтор в той же платформе остаётся безвредным no-op.
+    await db.save_swipe(_candidate("mamba"), SwipeDecision.LIKE, "Dup", 88.0)
+    assert len(await db.get_recent_swipes(10)) == 2
+    assert (await db.get_stats())["total_processed"] == 2
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_legacy_single_column_unique_index_is_replaced_on_upgrade(tmp_path: Path) -> None:
+    """Старая БД с UNIQUE(target_user_id) переживает апгрейд, а не остаётся сломанной."""
+    from sqlalchemy import text
+
+    db_file = tmp_path / "legacy.db"
+    db = DatabaseManager(db_url=f"sqlite+aiosqlite:///{db_file}")
+    async with db.engine.begin() as conn:
+        await conn.execute(
+            text(
+                "CREATE TABLE swipe_history ("
+                "id INTEGER PRIMARY KEY, platform VARCHAR(32) NOT NULL, target_user_id VARCHAR(64) NOT NULL,"
+                "name VARCHAR(128) NOT NULL, age INTEGER NOT NULL, compatibility INTEGER NOT NULL,"
+                "distance_km FLOAT NOT NULL, bio TEXT NOT NULL, visual_hooks_json TEXT NOT NULL,"
+                "decision VARCHAR(16) NOT NULL, reason VARCHAR(512) NOT NULL, match_score FLOAT NOT NULL,"
+                "is_match BOOLEAN NOT NULL, is_dry_run BOOLEAN NOT NULL,"
+                "created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL)"
+            )
+        )
+        await conn.execute(
+            text("CREATE UNIQUE INDEX ix_swipe_history_target_user_id "
+                 "ON swipe_history (target_user_id)")
+        )
+
+    await db.init_db()
+
+    await db.save_swipe(_candidate("twinby"), SwipeDecision.LIKE, "Score 88", 88.0)
+    await db.save_swipe(_candidate("mamba"), SwipeDecision.LIKE, "Score 88", 88.0)
+    assert len(await db.get_recent_swipes(10)) == 2
+    await db.close()
+
+
+def _gradient_png() -> bytes:
+    import io
+
+    from PIL import Image
+
+    img = Image.new("RGB", (200, 400), (0, 0, 0))
+    px = img.load()
+    for y in range(0, 400, 8):
+        for x in range(0, 200, 8):
+            px[x, y] = (x % 255, y % 255, (x + y) % 255)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_vision_mode_records_match_from_match_popup(tmp_path: Path) -> None:
+    """Визор-режим: мэтч видно только на следующем кадре (match_popup) — он обязан попасть в БД."""
+    from filters.vision_card_parser import ParsedCardSchema
+
+    db = DatabaseManager(db_url=f"sqlite+aiosqlite:///{tmp_path / 'match.db'}")
+    await db.init_db()
+
+    liked_profile = CandidateProfile(
+        platform="twinby",
+        user_id="u_match_1",
+        name="Мия",
+        age=26,
+        bio="виниловые пластинки",
+        distance_km=3.0,
+        compatibility_score=92,
+        photo_urls=["http://img/mia.jpg"],
+    )
+    liked_card = ParsedCardSchema(screen_type="profile", name="Мия", age=26, bio="винил", vibe_score=92)
+    popup_card = ParsedCardSchema(
+        screen_type="match_popup", is_profile_screen=False, reasoning="Взаимный мэтч", dismiss_button=(500, 900)
+    )
+
+    png = _gradient_png()
+    dismissed: list = []
+
+    class _Drv:
+        backend = "adb"
+        screen_size = (1080, 2400)
+
+        async def capture_profile_views(self, include_second_view=False):
+            return [png]
+
+        async def execute_profile_action(self, is_like, like_button=None, pass_button=None):
+            return "bezier_swipe"
+
+        async def dismiss_popup(self, btn=None):
+            dismissed.append(btn)
+
+    parser = SimpleNamespace(parse_screenshot=AsyncMock(side_effect=[(liked_profile, liked_card), (None, popup_card)]))
+    worker = SwipeWorker(
+        db=db,
+        filter_engine=ProfileFilterEngine(),
+        ui_driver=_Drv(),
+        vision_parser=parser,
+        mode="ui_vision",
+        platform="twinby",
+        dry_run=False,
+    )
+
+    first = await worker.process_single_visual_screen()
+    assert first["screen_type"] == "profile"
+    assert (await db.get_stats())["total_matches"] == 0
+
+    second = await worker.process_single_visual_screen()
+    assert second["screen_type"] == "match_popup"
+    assert dismissed == [(500, 900)]
+
+    stats = await db.get_stats()
+    assert stats["total_matches"] == 1, f"мэтч не записан: {stats}"
+    assert stats["match_rate"] == 100.0
+    matches = await db.get_recent_matches(10)
+    assert [m["target_user_id"] for m in matches] == ["u_match_1"]
+
+    # Попап не должен «съедать» следующий мэтч того же кандидата повторно.
+    await db.close()
+
+
 def test_fastapi_control_panel_endpoints_and_token_security(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     db = DatabaseManager(db_url=f"sqlite+aiosqlite:///{tmp_path / 'api_test.db'}")
     asyncio.run(db.init_db())
@@ -165,18 +315,27 @@ def test_fastapi_control_panel_endpoints_and_token_security(tmp_path: Path, monk
     assert client.get("/api/v1/worker/last-screenshot").status_code == 401
     # Valid X-API-Token header succeeds
     assert client.get("/api/v1/overview", headers={"X-API-Token": "super-secret-token"}).status_code == 200
-    # Valid ?token= query param allows <img src="/api/v1/worker/last-screenshot?token=...">!
-    assert client.get("/api/v1/worker/last-screenshot?token=super-secret-token").status_code == 200
+    # Секрет не ездит в URL: картинка и всё остальное — только через заголовок.
+    assert client.get("/api/v1/worker/last-screenshot?token=super-secret-token").status_code == 401
+    assert client.get("/api/v1/worker/last-screenshot", headers={"X-API-Token": "super-secret-token"}).status_code == 200
 
-    # WebSocket MUST reject empty or wrong token, and accept valid token
+    # WebSocket открывается одноразовым тикетом, а не токеном в query.
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/ws/live"):
             pass
     with pytest.raises(WebSocketDisconnect):
-        with client.websocket_connect("/ws/live?token=wrong"):
+        with client.websocket_connect("/ws/live?token=super-secret-token"):
             pass
-    with client.websocket_connect("/ws/live?token=super-secret-token") as ws:
+    ticket_res = client.get("/api/v1/ws-ticket", headers={"X-API-Token": "super-secret-token"})
+    assert ticket_res.status_code == 200
+    ticket = ticket_res.json()["ticket"]
+    assert ticket and "super-secret" not in ticket
+    with client.websocket_connect(f"/ws/live?ticket={ticket}") as ws:
         assert ws is not None
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(f"/ws/live?ticket={ticket}"):
+            pass
+    assert client.get("/api/v1/ws-ticket").status_code == 401
     asyncio.run(db.close())
 
 
@@ -323,3 +482,104 @@ def test_telegram_command_menu_covers_handlers_and_default_scope() -> None:
     assert [call.kwargs.get("language_code") for call in calls] == ["ru", "en", None]
     assert calls[-1].args[0] == BOT_COMMANDS["ru"], "default-скоуп обязан повторять русское меню"
     assert summary == {"ru": len(BOT_COMMANDS["ru"]), "en": len(BOT_COMMANDS["en"]), "default": len(BOT_COMMANDS["ru"])}
+
+
+@pytest.mark.asyncio
+async def test_driver_reports_action_not_sent_without_a_device() -> None:
+    """Нет сессии Appium / нет страницы Playwright — жест не доехал, драйвер обязан это вернуть."""
+    from core.ui_driver import MobileUIDriverFallback
+
+    drv = MobileUIDriverFallback(device_udid="dev-x", backend="appium")
+    assert drv._session_id is None
+    assert await drv.swipe_with_bezier_curve(is_like=True) is False, "свайп без сессии засчитан как выполненный"
+    assert await drv.execute_profile_action(is_like=True, like_button=(500, 500)) is None
+    assert await drv.execute_profile_action(is_like=False) is None
+
+    web = MobileUIDriverFallback(backend="playwright")
+    assert await web.execute_profile_action(is_like=True) is None
+
+
+@pytest.mark.asyncio
+async def test_worker_does_not_count_actions_the_device_never_received(tmp_path: Path) -> None:
+    """Панель не имеет права тратить лимиты и копить мэтчи по действиям, которых не было."""
+    from filters.vision_card_parser import ParsedCardSchema
+
+    db = DatabaseManager(db_url=f"sqlite+aiosqlite:///{tmp_path / 'nodev.db'}")
+    await db.init_db()
+    profile = _candidate("twinby")
+    card = ParsedCardSchema(screen_type="profile", name=profile.name, age=profile.age, bio=profile.bio, vibe_score=88)
+
+    class _NoDeviceDrv:
+        backend = "appium"
+        screen_size = (1080, 2400)
+
+        async def capture_profile_views(self, include_second_view=False):
+            return [_gradient_png()]
+
+        async def execute_profile_action(self, is_like, like_button=None, pass_button=None):
+            return None
+
+        async def dismiss_popup(self, btn=None):
+            return None
+
+    worker = SwipeWorker(
+        db=db,
+        filter_engine=ProfileFilterEngine(),
+        ui_driver=_NoDeviceDrv(),
+        vision_parser=SimpleNamespace(parse_screenshot=AsyncMock(return_value=(profile, card))),
+        mode="ui_vision",
+        platform="twinby",
+        dry_run=False,
+    )
+    counted = Mock()
+    worker.humanizer.record_action = counted
+
+    res = await worker.process_single_visual_screen()
+    assert res["screen_type"] == "profile"
+    assert res["decision"] == "like", f"профиль должен лайкаться: {res}"
+    assert res["action_used"] == "not_sent", f"панель приписала действие: {res}"
+    counted.assert_not_called()
+    assert worker._pending_match is None, "несуществующий лайк стал ожидаемым мэтчем"
+    assert (await db.get_stats())["total_matches"] == 0
+
+
+@pytest.mark.asyncio
+async def test_ui_only_platform_without_session_sends_nothing(tmp_path: Path) -> None:
+    """UI-only платформы (hinge) в api-режиме: нет сессии — ноль действий и ноль лимитов."""
+    db = DatabaseManager(db_url=f"sqlite+aiosqlite:///{tmp_path / 'uionly.db'}")
+    await db.init_db()
+    client = SimpleNamespace(swipe=AsyncMock(return_value={"is_match": True}))
+
+    class _Drv:
+        backend = "appium"
+
+        def __init__(self, sent: bool) -> None:
+            self.sent = sent
+
+        async def swipe_with_bezier_curve(self, is_like, screen_w=None, screen_h=None):
+            return self.sent
+
+    worker = SwipeWorker(
+        db=db,
+        filter_engine=ProfileFilterEngine(),
+        client=client,
+        ui_driver=_Drv(False),
+        mode="api",
+        platform="hinge",
+        dry_run=False,
+    )
+    counted = Mock()
+    worker.humanizer.record_action = counted
+
+    assert await worker._perform_swipe(_candidate("hinge"), True) is False
+    counted.assert_not_called()
+    client.swipe.assert_not_awaited()
+
+    worker.ui_driver = _Drv(True)
+    assert await worker._perform_swipe(_candidate("hinge"), True) is False, "UI-only не придумывает мэтч"
+    assert counted.call_count == 1, "ушедший жест не засчитан в лимиты"
+    client.swipe.assert_not_awaited()
+
+    assert await worker._perform_swipe(_candidate("twinby"), True) is True, "api-мэтч потерян"
+    assert counted.call_count == 2
+    client.swipe.assert_awaited_once()

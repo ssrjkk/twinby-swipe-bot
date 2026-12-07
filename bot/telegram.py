@@ -1,4 +1,5 @@
 import html
+import logging
 from typing import Any, Awaitable, Callable
 
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
@@ -18,6 +19,13 @@ from database.repository import DatabaseManager
 from filters.engine import ProfileFilterEngine
 
 router = Router()
+logger = logging.getLogger(__name__)
+
+
+def error_text(action: str, exc: BaseException) -> str:
+    """Наружу уходит только название действия: пути, токены и стеки остаются в логе."""
+    logger.warning("%s: %s", action, exc, exc_info=True)
+    return f"Не получилось ({action}). Подробности в логе процесса."
 
 # Меню команд по языкам интерфейса Telegram. Клиент показывает скоуп своего языка, а при его отсутствии
 # откатывается на default-скоуп — поэтому его тоже заполняем, иначе у пользователя без ru/en в меню пусто.
@@ -118,7 +126,7 @@ async def cmd_step(message: Message, worker: SwipeWorker) -> None:
         res = await worker.process_single_visual_screen()
         await message.answer(f"📸 <b>Результат шага:</b>\n<code>{html.escape(str(res))}</code>", parse_mode="HTML")
     except Exception as exc:
-        await message.answer(f"❌ Ошибка /step: <code>{html.escape(str(exc))}</code>", parse_mode="HTML")
+        await message.answer(error_text("/step", exc))
 
 
 @router.message(Command("chatstep"))
@@ -147,7 +155,7 @@ async def cmd_chatstep(message: Message, visual_chat: VisualChatAssistant | None
             reply_markup=kb,
         )
     except Exception as exc:
-        await message.answer(f"❌ Ошибка /chatstep: <code>{html.escape(str(exc))}</code>", parse_mode="HTML")
+        await message.answer(error_text("/chatstep", exc))
 
 
 @router.callback_query(F.data.startswith("vchat:send:"))
@@ -162,7 +170,7 @@ async def cb_vchat_send(callback: CallbackQuery, visual_chat: VisualChatAssistan
             await callback.message.edit_text(f"✅ Отправлено в чат для {html.escape(res['girl_name'])}", parse_mode="HTML")
     except Exception as exc:
         if callback.message:
-            await callback.message.edit_text(f"❌ Ошибка отправки: <code>{html.escape(str(exc))}</code>", parse_mode="HTML")
+            await callback.message.edit_text(error_text("отправка черновика", exc))
 
 
 @router.callback_query(F.data.startswith("vchat:skip:"))
@@ -247,7 +255,7 @@ async def cmd_reply(message: Message, db: DatabaseManager, chat_agent: Autonomou
             parse_mode="HTML",
         )
     except Exception as exc:
-        await message.answer(f"❌ Ошибка генерации ответа: <code>{html.escape(str(exc))}</code>", parse_mode="HTML")
+        await message.answer(error_text("генерация ответа", exc))
 
 
 @router.callback_query(F.data == "worker:start")
@@ -295,7 +303,7 @@ async def cb_step(callback: CallbackQuery, worker: SwipeWorker) -> None:
             await callback.message.answer(f"📸 <code>{html.escape(str(res))}</code>", parse_mode="HTML")
     except Exception as exc:
         if callback.message:
-            await callback.message.answer(f"❌ Ошибка шага: <code>{html.escape(str(exc))}</code>", parse_mode="HTML")
+            await callback.message.answer(error_text("/step", exc))
 
 
 @router.callback_query(F.data == "stats:show")

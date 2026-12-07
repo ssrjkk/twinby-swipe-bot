@@ -12,7 +12,7 @@ from core.backup_service import DatabaseBackupService
 from core.chat_worker import ChatWorker
 from core.adapters_registry import resolve_platform_defaults
 from core.factory import create_dating_client
-from core.metrics import start_metrics_server
+from core.metrics import metrics_addr, start_metrics_server
 from core.proxy.manager import GeoProxyManager
 from core.ui_driver import MobileUIDriverFallback
 from core.visual_chat_worker import VisualChatAssistant
@@ -53,8 +53,8 @@ async def main() -> None:
 
     if settings.metrics_port > 0:
         try:
-            start_metrics_server(settings.metrics_port)
-            logger.info("Prometheus метрики запущены на порту %d", settings.metrics_port)
+            start_metrics_server(settings.metrics_port, metrics_addr())
+            logger.info("Prometheus метрики: http://%s:%d/metrics", metrics_addr(), settings.metrics_port)
         except OSError as exc:
             logger.warning("Порт метрик %d занят: %s", settings.metrics_port, exc)
 

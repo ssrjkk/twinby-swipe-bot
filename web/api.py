@@ -1,13 +1,18 @@
+import hmac
+import ipaddress
 import logging
 import os
 import re
+import secrets
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Response, UploadFile, WebSocket, WebSocketDisconnect, status
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import SecretStr
 
 from ai.calendar_tool import book_dating_event, list_busy_slots
@@ -99,13 +104,73 @@ def guard_public_bind(host: str) -> None:
     )
 
 
-async def _verify_api_token(
-    x_api_token: str | None = Header(default=None),
-    token: str | None = Query(default=None),
-) -> None:
+def _token_ok(supplied: str | None) -> bool:
+    """Сравнение постоянное по времени: токен панели — такой же секрет, как ключ API."""
     expected = _expected_api_token()
-    supplied = x_api_token or token
-    if expected and supplied != expected:
+    if not expected:
+        return True
+    return bool(supplied) and hmac.compare_digest(supplied.strip(), expected)
+
+
+WS_TICKET_TTL_SECONDS = 30.0
+_ws_tickets: dict[str, float] = {}
+
+
+def _issue_ws_ticket() -> str:
+    """WebSocket не умеет заголовки, поэтому наружу отдаётся одноразовый тикет, а не токен."""
+    now = time.monotonic()
+    for stale in [k for k, exp in _ws_tickets.items() if exp <= now]:
+        _ws_tickets.pop(stale, None)
+    ticket = secrets.token_urlsafe(24)
+    _ws_tickets[ticket] = now + WS_TICKET_TTL_SECONDS
+    return ticket
+
+
+def _consume_ws_ticket(ticket: str) -> bool:
+    expires_at = _ws_tickets.pop(ticket, None)
+    return expires_at is not None and expires_at > time.monotonic()
+
+
+MUTATION_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _mutation_origin_allowed(origin: str | None) -> bool:
+    """Браузер шлёт Origin на любой POST/PUT/PATCH/DELETE, даже без тела и без preflight.
+
+    Пустой Origin — не браузер (curl, серверный вызов, healthcheck), его не трогаем.
+    """
+    if not origin:
+        return True
+    host = (urlsplit(origin).hostname or "").lower()
+    if host in LOOPBACK_HOSTS:
+        return True
+    return origin.strip().rstrip("/") in {o.strip().rstrip("/") for o in cors_origins()}
+
+
+def _safe_outbound_url(value: str, field: str) -> str:
+    """Панель ходит только по http(s) и не заглядывает в метаданные облака.
+
+    Loopback остаётся: на нём живут ollama, vllm и lmstudio.
+    """
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+    parts = urlsplit(raw)
+    if parts.scheme.lower() not in ("http", "https"):
+        raise HTTPException(status_code=400, detail=f"{field}: разрешены только схемы http:// и https://")
+    host = (parts.hostname or "").lower()
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        addr = None
+    if addr is not None and (addr.is_link_local or addr.is_unspecified):
+        raise HTTPException(status_code=400, detail=f"{field}: адрес {host} закрыт для запросов из панели")
+    return raw
+
+
+async def _verify_api_token(x_api_token: str | None = Header(default=None)) -> None:
+    """Токен принимается только заголовком: в URL он оседает в логах прокси и истории браузера."""
+    if not _token_ok(x_api_token):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Неверный X-API-Token")
 
 
@@ -125,6 +190,13 @@ def create_web_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.middleware("http")
+    async def _block_cross_origin_writes(request: Request, call_next):
+        """Записывать настройки может только своя страница: чужой origin = 403."""
+        if request.method in MUTATION_METHODS and not _mutation_origin_allowed(request.headers.get("origin")):
+            return JSONResponse(status_code=403, content={"detail": "Origin не разрешён для изменения данных"})
+        return await call_next(request)
     agent = chat_agent or AutonomousChatAgent()
     vchat = visual_chat or VisualChatAssistant(ui_driver=worker.ui_driver, db=db, chat_agent=agent, platform=worker.platform, user_preferences=worker.user_preferences)
     auth = [Depends(_verify_api_token)]
@@ -173,10 +245,14 @@ def create_web_app(
     async def health() -> dict[str, Any]:
         return {"status": "ok", "version": "3.9.0", "mode": worker.mode, "platform": worker.platform}
 
+    @app.get("/api/v1/ws-ticket", dependencies=auth)
+    async def ws_ticket() -> dict[str, Any]:
+        """Одноразовый пропуск в /ws/live: долгоживущий токен в URL панели не светится."""
+        return {"ticket": _issue_ws_ticket(), "expires_in": int(WS_TICKET_TTL_SECONDS)}
+
     @app.websocket("/ws/live")
-    async def ws_endpoint(websocket: WebSocket, token: str = "") -> None:
-        expected = _expected_api_token()
-        if expected and token != expected:
+    async def ws_endpoint(websocket: WebSocket, ticket: str = "") -> None:
+        if _expected_api_token() and not _consume_ws_ticket(ticket):
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
             return
         await event_bus.connect(websocket)
@@ -340,7 +416,9 @@ def create_web_app(
             )
         preset_url, preset_model = PROVIDER_PRESETS.get(provider, (current.base_url, current.model))
         switched = provider != current.provider
-        base_url = (payload.base_url or (preset_url if switched else current.base_url)).strip().rstrip("/")
+        base_url = _safe_outbound_url(
+            payload.base_url or (preset_url if switched else current.base_url), "base_url"
+        ).rstrip("/")
         model = (payload.model or (preset_model if switched else current.model)).strip()
         api_key = current.api_key if "api_key" not in provided else (payload.api_key or "").strip()
         custom_header = current.custom_header if "custom_auth_header" not in provided else (payload.custom_auth_header or "").strip()
@@ -556,13 +634,15 @@ def create_web_app(
                 detail=f"Драйвер «{driver}» недоступен в режиме «{mode}». Доступны: {', '.join(MODE_DRIVERS[mode])}.",
             )
 
+        default_pkg, default_url = resolve_platform_defaults(plat, payload.device_os)
+        pkg = (payload.app_package or "").strip() or default_pkg
+        web_url = _safe_outbound_url((payload.web_target_url or "").strip() or default_url, "web_target_url")
+        appium_url = _safe_outbound_url((payload.appium_url or settings.appium_url).strip(), "appium_url")
+
         was_running = worker.is_running
         if was_running:
             await worker.stop()
 
-        default_pkg, default_url = resolve_platform_defaults(plat, payload.device_os)
-        pkg = (payload.app_package or "").strip() or default_pkg
-        web_url = (payload.web_target_url or "").strip() or default_url
         old_driver, old_client = worker.ui_driver, worker.client
         new_driver: MobileUIDriverFallback | None = None
         new_client: Any | None = None
@@ -580,7 +660,7 @@ def create_web_app(
                 new_driver = MobileUIDriverFallback(
                     device_udid=payload.device_udid.strip(),
                     platform_package=pkg,
-                    appium_url=(payload.appium_url or settings.appium_url).strip(),
+                    appium_url=appium_url,
                     backend="playwright" if mode == "web_vision" else driver,
                     device_os=payload.device_os,
                     platform_id=plat,

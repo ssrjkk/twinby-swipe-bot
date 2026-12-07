@@ -104,6 +104,15 @@ class MobileUIDriverFallback:
             return self._screen_size
         return (1280, 900) if self.backend == "playwright" else (1080, 2340)
 
+    @property
+    def _device_reachable(self) -> bool:
+        """Есть ли канал, через который жест действительно доедет до устройства или страницы."""
+        if self.backend == "playwright":
+            return self._pw_page is not None
+        if self.backend == "adb":
+            return True
+        return bool(self._session_id)
+
     def _adb_base_cmd(self) -> list[str]:
         # CreateProcess only appends `.exe`, so a bare "adb" never resolves to adb.cmd/adb.bat
         # on Windows. shutil.which applies PATHEXT, which also keeps the not-found message clean.
@@ -431,26 +440,40 @@ class MobileUIDriverFallback:
         is_like: bool,
         like_button: tuple[int, int] | None = None,
         pass_button: tuple[int, int] | None = None,
-    ) -> str:
+    ) -> str | None:
         """Универсальное выполнение LIKE/PASS:
         1. Если VLM локализовал точную кнопку (работает в Hinge, Pure, Tabor, OK, LovePlanet, веб-сайтах и т.д.) — нажимает её.
         2. Иначе выполняет свайп по кривой Безье (мобильные) или селектор/стрелку (Playwright).
+
+        :return: описание выполненного действия либо None, если до устройства ничего не дошло.
         """
+        if not self._device_reachable:
+            logger.warning("[Driver] %s: действие НЕ выполнено — нет устройства или открытой страницы.", self.backend)
+            return None
+
         target_btn = like_button if is_like else pass_button
         if target_btn is not None:
             px, py = await self.tap_normalized(target_btn)
             await asyncio.sleep(random.uniform(0.35, 0.75))
             return f"vlm_tap({px},{py})"
 
-        await self.swipe_with_bezier_curve(is_like=is_like)
+        if not await self.swipe_with_bezier_curve(is_like=is_like):
+            return None
         return "bezier_swipe" if self.backend != "playwright" else "web_action"
 
     async def swipe_with_bezier_curve(
         self, is_like: bool, screen_w: int | None = None, screen_h: int | None = None
-    ) -> None:
+    ) -> bool:
+        """Свайп по кривой Безье через доступный канал: adb, Appium W3C actions или веб-страница.
+
+        :return: True, только если жест реально отправлен на устройство.
+        """
         if self.backend == "playwright":
+            if not self._pw_page:
+                logger.warning("[Playwright] Страница не открыта — свайп НЕ выполнен.")
+                return False
             await self._playwright_action(is_like)
-            return
+            return True
 
         w, h = self.screen_size
         w = screen_w or w
@@ -474,11 +497,11 @@ class MobileUIDriverFallback:
                 str(points[-1][1]),
                 str(duration_ms),
             )
-            return
+            return True
 
         if not self._session_id:
-            logger.info("[Appium Dry-Run] Свайп %s по %d точкам Безье", "LIKE" if is_like else "PASS", len(points))
-            await asyncio.sleep(random.uniform(0.35, 0.65))
-            return
+            logger.warning("[Appium] Сессии нет — свайп %s НЕ отправлен.", "LIKE" if is_like else "PASS")
+            return False
 
         await self._send_appium_gesture(points)
+        return True

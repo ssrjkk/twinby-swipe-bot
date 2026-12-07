@@ -2,6 +2,7 @@
 Запускаются без внешних зависимостей: `python -m unittest tests/test_stdlib_contracts.py` или `pytest`.
 """
 import ast
+import importlib.util
 import json
 import py_compile
 import re
@@ -11,6 +12,20 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+_DOCS_CLAIMS: object | None = None
+
+
+def _docs_claims_module():
+    """CI-скрипт гейта импортируется по пути, а не по имени: tests/ не часть пакета."""
+    global _DOCS_CLAIMS
+    if _DOCS_CLAIMS is None:
+        spec = importlib.util.spec_from_file_location("check_docs_claims", ROOT / "scripts" / "check_docs_claims.py")
+        assert spec is not None and spec.loader is not None, "scripts/check_docs_claims.py не найден"
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _DOCS_CLAIMS = module
+    return _DOCS_CLAIMS
 
 
 class TestRepositoryContracts(unittest.TestCase):
@@ -65,7 +80,9 @@ class TestRepositoryContracts(unittest.TestCase):
         self.assertTrue(js_calls.issubset(api_routes), f"Dashboard calls unknown API routes: {js_calls - api_routes}")
         self.assertIn("escapeHtml(", dash_src)
         self.assertIn("X-API-Token", dash_src)
-        self.assertIn("token=", dash_src)
+        self.assertIn("ws-ticket", dash_src)
+        self.assertNotIn("&token=", dash_src)
+        self.assertNotIn("token=${", dash_src)
         self.assertIn("html.escape(", bot_src)
         self.assertIn("html.escape(", cw_src)
 
@@ -79,10 +96,12 @@ class TestRepositoryContracts(unittest.TestCase):
             "Dockerfile",
             "Makefile",
             ".gitignore",
+            ".gitattributes",
             ".dockerignore",
             ".env.example",
             ".github/workflows/ci.yml",
             ".github/workflows/pages.yml",
+            "scripts/check_docs_claims.py",
             "scripts/sync_to_repo.py",
             "scripts/apply_to_repo.sh",
             "scripts/apply_to_repo.ps1",
@@ -160,6 +179,52 @@ class TestRepositoryContracts(unittest.TestCase):
         )
         self.assertLess(calls["guard_public_bind"], calls["Config"], "открытый bind проверяется уже после сборки сервера")
         self.assertLess(calls["register_bot_commands"], calls["start_polling"], "меню команд грузится после старта polling'а")
+
+    def test_11_readme_test_counts_match_the_discovered_suite(self) -> None:
+        """Число stdlib-тестов в README обязано совпадать с тем, что реально находит discover()."""
+        module = _docs_claims_module()
+        real = module.stdlib_total()
+        self.assertGreater(real, 40, "discover() нашёл подозрительно мало тестов — почти наверняка сломался паттерн")
+        ru = (ROOT / "README.ru.md").read_text(encoding="utf-8")
+        en = (ROOT / "README.md").read_text(encoding="utf-8")
+        ru_claim = re.search(r"\*\*Тесты:\*\*\s+(\d+)\s+\(`pytest`\).*?из них\s+(\d+)", ru, re.S)
+        en_claim = re.search(r"suite \((\d+) tests\).*?(\d+) of them also run", en, re.S)
+        self.assertIsNotNone(ru_claim, "в README.ru.md пропала строка с числами тестов")
+        self.assertIsNotNone(en_claim, "в README.md пропала строка с числами тестов")
+        self.assertEqual(int(ru_claim.group(2)), real, "README.ru.md врёт про число stdlib-тестов")
+        self.assertEqual(int(en_claim.group(2)), real, "README.md врёт про число stdlib-тестов")
+        self.assertEqual(int(ru_claim.group(1)), int(en_claim.group(1)), "число pytest-тестов в двух README разъехалось")
+
+    def test_12_ci_gates_and_dev_dependency_parity(self) -> None:
+        """Гейты CI существуют, а список тестовых зависимостей не разъезжается между файлами."""
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        pages = (ROOT / ".github/workflows/pages.yml").read_text(encoding="utf-8")
+        attrs = (ROOT / ".gitattributes").read_text(encoding="utf-8")
+        self.assertIn("check_docs_claims.py", ci, "CI перестал сверять числа тестов в README")
+        self.assertRegex(ci, r"--cov-fail-under=(\d+)", "CI потерял порог покрытия")
+        self.assertRegex(pages, r"paths:\s*\[[^\]]*'index\.html'", "правка корневого index.html не триггерит деплой Pages")
+        self.assertIn("*.html text eol=lf", attrs, "лендинг может приехать с CRLF и разъехаться байт-в-байт")
+        self.assertIn("*.png binary", attrs, "og-card.png подпадает под нормализацию переносов")
+
+        dev = {
+            re.split(r"[<>=!;\[]", line.split("#")[0].strip())[0]
+            for line in (ROOT / "requirements-dev.txt").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("-r")
+        }
+        pyp = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        block = re.search(r"^test = \[(.*?)\]", pyp, re.S | re.M)
+        self.assertIsNotNone(block, "в pyproject.toml пропал extra test")
+        extra = {re.split(r"[<>=!;\[]", dep.strip('" '))[0] for dep in block.group(1).splitlines() if dep.strip()}
+        self.assertEqual(dev, extra, f"тестовые зависимости разъехались: requirements-dev.txt {dev ^ extra}")
+
+    def test_13_docs_claims_parser_handles_both_collect_only_shapes(self) -> None:
+        """Разбор `--collect-only -q` обязан ловить и сводку, и список id — иначе гейт молчит."""
+        module = _docs_claims_module()
+        self.assertEqual(module.parse_collected("128 tests collected in 3.21s"), 128)
+        self.assertEqual(module.parse_collected("1 test collected in 0.10s"), 1)
+        self.assertEqual(module.parse_collected("tests/a.py::test_one\ntests/a.py::test_two\n"), 2)
+        self.assertIsNone(module.parse_collected("no tests ran in 0.01s"))
+        self.assertGreaterEqual(module.stdlib_total(), 40, "stdlib_total() перестал находить набор")
 
 
 if __name__ == "__main__":

@@ -25,7 +25,8 @@
    - В `git status` **никогда** не должно быть `.env`, `.env.bak`, `data/`, `*.db`, `*.har`, `.venv/`.
    - В `web/static/dashboard.html` все данные из API экранируются через `escapeHtml()`.
    - В `bot/telegram.py` и `core/chat_worker.py` все пользовательские данные при `parse_mode="HTML"` экранируются через `html.escape()`.
-   - При заданном `WEB_API_TOKEN` все `/api/v1/*` (кроме `/api/v1/health`), `/api/v1/worker/last-screenshot` (через `X-API-Token` или `?token=`) и `/ws/live?token=...` обязаны возвращать `401` / `WS 1008` без валидного токена.
+   - При заданном `WEB_API_TOKEN` все `/api/v1/*` (кроме `/api/v1/health`) принимают токен **только** в `X-API-Token` и обязаны возвращать `401` без него; `/ws/live` открывается одноразовым `?ticket=` из `GET /api/v1/ws-ticket` (иначе `WS 1008`). Долгоживущий секрет в URL не появляется ни в одном клиенте.
+   - `POST`/`PUT`/`PATCH`/`DELETE` с чужим `Origin` получают `403` (`_mutation_origin_allowed`): пустой Origin — не браузер, loopback и список `WEB_CORS_ORIGINS` — свои.
 3. **Совместимость Python 3.10–3.12 и graceful fallbacks:**
    - Не использовать `StrEnum` (появился в 3.11) и пустой `except:`.
    - Приложение и CLI `heart3` обязаны запускаться при базовой установке `pip install -e .` без опциональных extras (`curl-cffi`, `playwright`, `langgraph`, `insightface`, `redis`).

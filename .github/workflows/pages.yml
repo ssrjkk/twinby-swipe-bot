@@ -3,10 +3,10 @@ name: Deploy GitHub Pages
 on:
   push:
     branches: [main]
-    paths: ['web/static/**', '.github/workflows/pages.yml']
+    paths: ['index.html', 'web/static/**', '.github/workflows/pages.yml']
   pull_request:
     branches: [main]
-    paths: ['web/static/**', '.github/workflows/pages.yml']
+    paths: ['index.html', 'web/static/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions: {}

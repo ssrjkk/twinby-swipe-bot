@@ -34,8 +34,14 @@ jobs:
         run: |
           heart3 --help
           heart3 platforms
+      - name: README test-count claims
+        run: python scripts/check_docs_claims.py
       - name: Run full pytest suite
-        run: pytest -v
+        run: >-
+          pytest -v
+          --cov=core --cov=web --cov=ai --cov=bot --cov=database --cov=filters --cov=tools
+          --cov=config --cov=main --cov=cli
+          --cov-report=term --cov-fail-under=70
       - name: Run stdlib unittest suite
         run: python -m unittest discover -s tests -p "test_stdlib_*.py" -v
 

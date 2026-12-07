@@ -435,19 +435,21 @@ def test_gateway_is_keyless_for_local_providers() -> None:
 
 
 def test_mask_api_key_hides_the_secret_but_keeps_the_tail() -> None:
-    assert mask_api_key(SECRET) == "*" * 12 + "et-9977"
-    assert mask_api_key(GROQ_KEY) == "*" * 14 + "fghijkl"
+    assert mask_api_key(SECRET) == "*" * (len(SECRET) - 4) + SECRET[-4:]
+    assert mask_api_key(GROQ_KEY) == "*" * (len(GROQ_KEY) - 4) + GROQ_KEY[-4:]
     assert mask_api_key("short") == "*****"
+    assert mask_api_key("12345678") == "********"
+    assert mask_api_key("123456789") == "*****6789"
     assert mask_api_key("") == "" and mask_api_key("sk-dummy") == ""
     described = UniversalAIGateway(provider="groq", api_key="gsk_SUPERSECRETVALUE123", model="m").describe()
     assert "SUPERSECRET" not in json.dumps(described)
-    assert described["api_key_masked"] == "*" * 16 + "ALUE123"
+    assert described["api_key_masked"] == "*" * 19 + "E123"
 
 
 def test_ai_config_get_returns_masked_key_and_every_preset(panel: Harness) -> None:
     body = panel.client.get("/api/v1/ai/config").json()
     assert SECRET not in json.dumps(body)
-    assert body["current"]["api_key_masked"] == "*" * 12 + "et-9977"
+    assert body["current"]["api_key_masked"] == "*" * (len(SECRET) - 4) + SECRET[-4:]
     assert body["current"]["key_configured"] is True
     assert body["current"]["auth"] == "Authorization: Bearer"
     assert body["gateways_in_sync"] is True
@@ -471,7 +473,7 @@ def test_ai_config_patch_hot_swaps_every_live_gateway(panel: Harness) -> None:
     assert body["config"]["base_url"] == "https://api.groq.com/openai/v1"
     assert body["config"]["model"] == PROVIDER_PRESETS["groq"][1]
     assert body["config"]["auth"] == "Authorization: Bearer"
-    assert body["config"]["api_key_masked"] == "*" * 14 + "fghijkl"
+    assert body["config"]["api_key_masked"] == "*" * (len(GROQ_KEY) - 4) + GROQ_KEY[-4:]
     assert GROQ_KEY not in json.dumps(body)
     for name, gw in panel.gateways.items():
         assert (gw.provider, gw.base_url, gw.model) == ("groq", "https://api.groq.com/openai/v1", PROVIDER_PRESETS["groq"][1]), name
@@ -515,7 +517,7 @@ def test_ai_config_patch_keeps_key_unless_explicitly_sent(panel: Harness) -> Non
     body = panel.client.patch("/api/v1/ai/config", json={"model": "deepseek-reasoner"}).json()
     assert body["config"]["model"] == "deepseek-reasoner"
     assert panel.gateways["chat_agent.engine"].api_key == "sk-keepme-1234567890"
-    assert body["config"]["api_key_masked"] == "*" * 13 + "4567890"
+    assert body["config"]["api_key_masked"] == "*" * 16 + "7890"
 
     cleared = panel.client.patch("/api/v1/ai/config", json={"api_key": ""}).json()
     assert cleared["config"]["key_configured"] is False
@@ -569,7 +571,8 @@ def test_ai_test_endpoint_uses_the_live_gateway(panel: Harness) -> None:
     assert res.status_code == 200
     body = res.json()
     assert body["ok"] is True and body["message"] == "живой шлюз ответил OK"
-    assert body["config"]["provider"] == "openai" and body["config"]["api_key_masked"] == "*" * 12 + "et-9977"
+    masked = body["config"]["api_key_masked"]
+    assert body["config"]["provider"] == "openai" and masked == "*" * (len(SECRET) - 4) + SECRET[-4:]
     assert SECRET not in json.dumps(body)
     panel.gateways["worker.vision_parser"].health_check.assert_awaited_once()
 
@@ -655,7 +658,43 @@ def test_connection_and_ai_config_routes_are_token_protected(panel: Harness, mon
     assert [c.status_code for c in calls] == [401, 401, 401, 401]
     allowed = panel.client.get("/api/v1/connection", headers={"X-API-Token": "panel-token"})
     assert allowed.status_code == 200 and allowed.json()["mode"] == "ui_vision"
-    assert panel.client.get("/api/v1/ai/config?token=panel-token").status_code == 200
+    assert panel.client.get("/api/v1/ai/config?token=panel-token").status_code == 401
+    assert panel.client.get("/api/v1/ai/config", headers={"X-API-Token": "panel-token"}).status_code == 200
+
+
+def test_cross_origin_writes_need_a_trusted_origin(panel: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Пустой по body POST из чужого браузера не должен двигать настройки панели."""
+    monkeypatch.setattr(settings, "web_api_token", SecretStr("panel-token"))
+    hdr = {"X-API-Token": "panel-token"}
+    assert panel.client.patch("/api/v1/filters", json={"min_compatibility": 70}, headers=hdr).status_code == 200
+    evil = panel.client.patch(
+        "/api/v1/filters", json={"min_compatibility": 71}, headers={**hdr, "Origin": "https://evil.example"}
+    )
+    assert evil.status_code == 403, f"чужой origin записал настройки: {evil.status_code}"
+    assert panel.client.get("/api/v1/overview", headers={**hdr, "Origin": "https://evil.example"}).status_code == 200
+    assert panel.client.patch(
+        "/api/v1/filters", json={"min_compatibility": 72}, headers={**hdr, "Origin": "http://127.0.0.1:8080"}
+    ).status_code == 200
+
+
+def test_outbound_urls_stay_on_http_and_skip_metadata(panel: Harness) -> None:
+    """Ни ключ, ни браузер панели не должны уезжать в file:// или в метаданные облака."""
+    for bad in ("file:///etc/passwd", "http://169.254.169.254/latest/meta-data/", "gopher://127.0.0.1:11211"):
+        res = panel.client.patch("/api/v1/ai/config", json={"base_url": bad, "model": "m"})
+        assert res.status_code == 400, f"{bad} принят как {res.status_code}"
+        assert "base_url" in res.json()["detail"]
+    sneaky = panel.client.post(
+        "/api/v1/connection",
+        json={"mode": "web_vision", "platform": "mamba", "web_target_url": "file:///home/user/.env"},
+    )
+    assert sneaky.status_code == 400, f"file:// открыт в web_vision: {sneaky.status_code}"
+    assert panel.client.post(
+        "/api/v1/connection",
+        json={"mode": "ui_vision", "platform": "mamba", "driver": "appium", "appium_url": "ftp://169.254.169.254"},
+    ).status_code == 400
+    assert panel.client.patch(
+        "/api/v1/ai/config", json={"base_url": "http://127.0.0.1:11434/v1", "model": "llama"}
+    ).status_code == 200
 
 
 def test_dashboard_and_landing_expose_the_new_controls() -> None:

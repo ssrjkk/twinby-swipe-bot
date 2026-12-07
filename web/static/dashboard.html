@@ -899,10 +899,19 @@
 
     /* ---------- живой статус ---------- */
 
-    function connectWS() {
+    async function connectWS() {
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-      const tok = getApiToken();
-      const qs = tok ? `?token=${encodeURIComponent(tok)}` : '';
+      let qs = '';
+      if (getApiToken()) {
+        try {
+          const r = await fetchJson('/api/v1/ws-ticket');
+          qs = `?ticket=${encodeURIComponent(r.ticket)}`;
+        } catch (err) {
+          setChip('wsBadge', 'WS: НЕТ ДОСТУПА', 'hybrid');
+          setTimeout(connectWS, 5000);
+          return;
+        }
+      }
       const ws = new WebSocket(`${proto}://${location.host}/ws/live${qs}`);
       ws.onopen = () => setChip('wsBadge', 'WS: LIVE', 'api');
       ws.onmessage = () => { refresh({ silent: true }); };
@@ -994,8 +1003,9 @@
     /* ---------- рендер живых данных ---------- */
 
     let shotSig = '';
+    let shotObjectUrl = '';
 
-    function renderShot(w, force) {
+    async function renderShot(w, force) {
       const lv = w.last_verdict || null;
       const sig = JSON.stringify([w.has_screenshot, lv]);
       if (!force && sig === shotSig) return;
@@ -1034,8 +1044,21 @@
         box.innerHTML = '<p class="empty">Нажмите «1 шаг (анкета → VLM)», чтобы увидеть скриншот и вердикт модели.</p>';
         return;
       }
+      const url = `/api/v1/worker/last-screenshot?t=${Date.now()}`;
       const tok = getApiToken();
-      const src = `/api/v1/worker/last-screenshot?t=${Date.now()}${tok ? '&token=' + encodeURIComponent(tok) : ''}`;
+      let src = url;
+      if (tok) {
+        try {
+          const resp = await fetch(url, { headers: { 'X-API-Token': tok } });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          if (shotObjectUrl) URL.revokeObjectURL(shotObjectUrl);
+          shotObjectUrl = URL.createObjectURL(await resp.blob());
+          src = shotObjectUrl;
+        } catch (err) {
+          box.innerHTML = `<p class="empty">Скриншот не загружен: ${escapeHtml(err.message)}. Проверьте токен.</p>`;
+          return;
+        }
+      }
       box.innerHTML = `<img class="shot" src="${escapeHtml(src)}" alt="Последний экран, который видел агент">`;
     }
 
@@ -1095,7 +1118,7 @@
         setChip('modeBadge', `${w.mode} · ${w.platform}`, 'ui');
         setChip('stateBadge', w.is_running ? 'ON' : 'PAUSED', w.is_running ? 'api' : 'hybrid');
         setChip('dryBadge', `DRY_RUN: ${w.dry_run ? 'ВКЛ' : 'ВЫКЛ'}`, w.dry_run ? 'hybrid' : 'ui');
-        renderShot(w, !!opts.forceShot);
+        await renderShot(w, !!opts.forceShot);
 
         if (!platformsLoaded) await loadRegistry();
 

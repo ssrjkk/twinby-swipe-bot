@@ -41,7 +41,7 @@ def mask_api_key(value: str) -> str:
         return ""
     if len(raw) <= 8:
         return "*" * len(raw)
-    return f"{'*' * (len(raw) - 7)}{raw[-7:]}"
+    return f"{'*' * (len(raw) - 4)}{raw[-4:]}"
 
 
 def list_provider_presets() -> list[dict[str, Any]]:

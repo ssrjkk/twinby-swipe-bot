@@ -385,8 +385,8 @@ class TestLiveEnvironments(unittest.TestCase):
 
         class _MemDB:
             def __init__(self): self.seen = set()
-            async def is_already_swiped(self, u): return u in self.seen
-            async def save_swipe(self, profile, *a, **kw): self.seen.add(profile.user_id)
+            async def is_already_swiped(self, u, platform=None): return (platform, u) in self.seen
+            async def save_swipe(self, profile, *a, **kw): self.seen.add((profile.platform, profile.user_id))
             async def get_today_likes_count(self): return 0
 
         async def _run() -> None:
