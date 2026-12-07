@@ -19,9 +19,9 @@ Telegram bot. The full Russian documentation is in [README.ru.md](README.ru.md).
 
 ## Tests
 
-`pytest` runs the full suite (139 tests), 52 of them are collected as a
+`pytest` runs the full suite (140 tests), 53 of them are collected as a
 standard-library set via `python -m unittest discover -s tests -p "test_stdlib_*.py"`,
-and 36 of those run without a single third-party package
+and 37 of those run without a single third-party package
 (`python scripts/check_stdlib_purity.py`). The remaining 16 sit in
 `test_stdlib_e2e.py` and `test_stdlib_environments.py`, which import Pillow and the
 FastAPI stack. CI checks all three numbers against the real suite

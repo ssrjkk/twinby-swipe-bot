@@ -8,6 +8,7 @@ import py_compile
 import re
 import shutil
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -235,6 +236,47 @@ class TestRepositoryContracts(unittest.TestCase):
         self.assertEqual(module.parse_collected("tests/a.py::test_one\ntests/a.py::test_two\n"), 2)
         self.assertIsNone(module.parse_collected("no tests ran in 0.01s"))
         self.assertGreaterEqual(module.stdlib_total(), 40, "stdlib_total() перестал находить набор")
+
+
+    def test_14_landing_platform_table_matches_the_registry(self) -> None:
+        """Лендинг не вправе обещать приложения, которых нет в реестре, и умалчивать те, что есть.
+
+        Реестр импортируется, а не парсится: `core/adapters_registry` живёт на чистом stdlib,
+        так что проверка проходит и в голом venv, и под блокиратором внешних пакетов.
+        """
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from core.adapters_registry import GLOBAL_DATING_REGISTRY
+
+        html = (ROOT / "index.html").read_text(encoding="utf-8")
+        table = re.search(r"<table.*?</table>", html, re.S)
+        self.assertIsNotNone(table, "на лендинге пропала таблица платформ")
+
+        aliases: dict[str, str] = {}
+        for pid, spec in GLOBAL_DATING_REGISTRY.items():
+            for form in {spec.name, spec.name.split(" (")[0], pid, pid.replace("_", " "), pid.upper()}:
+                aliases[form.lower()] = pid
+
+        promised: set[str] = set()
+        for row in re.findall(r"<tr>(.*?)</tr>", table.group(0), re.S)[1:]:
+            cells = re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)
+            if len(cells) < 2:
+                continue
+            for token in re.split(r"\s*/\s*", re.sub(r"<[^>]+>", "", cells[1]).strip()):
+                if token:
+                    promised.add(token)
+
+        def resolve(token: str) -> str | None:
+            for form in {token, token.split(" (")[0]}:
+                if form.lower() in aliases:
+                    return aliases[form.lower()]
+            return None
+
+        unknown = sorted(t for t in promised if resolve(t) is None)
+        self.assertEqual(unknown, [], f"лендинг обещает приложения вне реестра: {unknown}")
+        covered = {resolve(t) for t in promised}
+        missing = sorted(set(GLOBAL_DATING_REGISTRY) - covered)
+        self.assertEqual(missing, [], f"реестр поддерживает, а лендинг молчит: {missing}")
 
 
 if __name__ == "__main__":

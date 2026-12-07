@@ -7,7 +7,7 @@
 Лендинг проекта: **https://ssrjkk.github.io/twinby-swipe-bot/**  
 Гайд для AI-агента по внедрению в репозиторий: **`AGENT_INTEGRATION_GUIDE.md`**
 
-**CI:** матрица Python `3.10` / `3.11` / `3.12`. **Тесты:** 139 (`pytest`), из них 52 собираются stdlib-набором (`unittest discover -s tests -p "test_stdlib_*.py"`), и 36 из них проходят вообще без единого внешнего пакета (`python scripts/check_stdlib_purity.py`) — остальные 16 живут в `test_stdlib_e2e.py` и `test_stdlib_environments.py`, которым нужны Pillow и FastAPI. Все три числа сверяет в CI шаг `python scripts/check_docs_claims.py`, а покрытие держится порогом `--cov-fail-under=70` (фактически ~78%).
+**CI:** матрица Python `3.10` / `3.11` / `3.12`. **Тесты:** 140 (`pytest`), из них 53 собираются stdlib-набором (`unittest discover -s tests -p "test_stdlib_*.py"`), и 37 из них проходят вообще без единого внешнего пакета (`python scripts/check_stdlib_purity.py`) — остальные 16 живут в `test_stdlib_e2e.py` и `test_stdlib_environments.py`, которым нужны Pillow и FastAPI. Все три числа сверяет в CI шаг `python scripts/check_docs_claims.py`, а покрытие держится порогом `--cov-fail-under=70` (фактически ~78%).
 
 ## Интерфейс
 
