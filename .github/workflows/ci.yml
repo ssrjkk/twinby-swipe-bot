@@ -36,6 +36,8 @@ jobs:
           heart3 platforms
       - name: README test-count claims
         run: python scripts/check_docs_claims.py
+      - name: Stdlib tests really need no external packages
+        run: python scripts/check_stdlib_purity.py
       - name: Run full pytest suite
         run: >-
           pytest -v

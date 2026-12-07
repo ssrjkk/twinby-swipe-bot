@@ -102,6 +102,7 @@ class TestRepositoryContracts(unittest.TestCase):
             ".github/workflows/ci.yml",
             ".github/workflows/pages.yml",
             "scripts/check_docs_claims.py",
+            "scripts/check_stdlib_purity.py",
             "scripts/sync_to_repo.py",
             "scripts/apply_to_repo.sh",
             "scripts/apply_to_repo.ps1",
@@ -180,20 +181,28 @@ class TestRepositoryContracts(unittest.TestCase):
         self.assertLess(calls["guard_public_bind"], calls["Config"], "открытый bind проверяется уже после сборки сервера")
         self.assertLess(calls["register_bot_commands"], calls["start_polling"], "меню команд грузится после старта polling'а")
 
-    def test_11_readme_test_counts_match_the_discovered_suite(self) -> None:
-        """Число stdlib-тестов в README обязано совпадать с тем, что реально находит discover()."""
+    def test_11_readme_test_counts_match_the_real_suite(self) -> None:
+        """Числа тестов в обоих README совпадают с фактом и друг с другом.
+
+        Сколько собирает pytest, проверяет только CI-скрипт: запускать сбор из-под
+        теста нельзя — на голом venv без pytest он просто упадёт.
+        """
         module = _docs_claims_module()
-        real = module.stdlib_total()
-        self.assertGreater(real, 40, "discover() нашёл подозрительно мало тестов — почти наверняка сломался паттерн")
-        ru = (ROOT / "README.ru.md").read_text(encoding="utf-8")
-        en = (ROOT / "README.md").read_text(encoding="utf-8")
-        ru_claim = re.search(r"\*\*Тесты:\*\*\s+(\d+)\s+\(`pytest`\).*?из них\s+(\d+)", ru, re.S)
-        en_claim = re.search(r"suite \((\d+) tests\).*?(\d+) of them also run", en, re.S)
-        self.assertIsNotNone(ru_claim, "в README.ru.md пропала строка с числами тестов")
-        self.assertIsNotNone(en_claim, "в README.md пропала строка с числами тестов")
-        self.assertEqual(int(ru_claim.group(2)), real, "README.ru.md врёт про число stdlib-тестов")
-        self.assertEqual(int(en_claim.group(2)), real, "README.md врёт про число stdlib-тестов")
-        self.assertEqual(int(ru_claim.group(1)), int(en_claim.group(1)), "число pytest-тестов в двух README разъехалось")
+        stdlib = module.stdlib_total()
+        pure = module.purity_total()
+        self.assertGreater(stdlib, 40, "подсчёт по AST нашёл подозрительно мало тестов")
+        self.assertLessEqual(pure, stdlib, "«без внешних пакетов» не может быть больше всего stdlib-набора")
+        self.assertGreater(pure, 0, "ни один stdlib-тест не проходит без внешних пакетов")
+        seen: list[tuple[int, int, int]] = []
+        for name, pattern in module.CLAIMS:
+            text = (ROOT / name).read_text(encoding="utf-8")
+            match = pattern.search(text)
+            self.assertIsNotNone(match, f"{name}: пропала строка с числами тестов")
+            claims = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+            seen.append(claims)
+            self.assertEqual(claims[1], stdlib, f"{name}: врёт про размер stdlib-набора")
+            self.assertEqual(claims[2], pure, f"{name}: врёт про число тестов без внешних пакетов")
+        self.assertEqual(len(set(seen)), 1, f"два README расходятся в числах: {seen}")
 
     def test_12_ci_gates_and_dev_dependency_parity(self) -> None:
         """Гейты CI существуют, а список тестовых зависимостей не разъезжается между файлами."""
@@ -201,6 +210,7 @@ class TestRepositoryContracts(unittest.TestCase):
         pages = (ROOT / ".github/workflows/pages.yml").read_text(encoding="utf-8")
         attrs = (ROOT / ".gitattributes").read_text(encoding="utf-8")
         self.assertIn("check_docs_claims.py", ci, "CI перестал сверять числа тестов в README")
+        self.assertIn("check_stdlib_purity.py", ci, "CI перестал проверять, что stdlib-тесты правда идут без внешних пакетов")
         self.assertRegex(ci, r"--cov-fail-under=(\d+)", "CI потерял порог покрытия")
         self.assertRegex(pages, r"paths:\s*\[[^\]]*'index\.html'", "правка корневого index.html не триггерит деплой Pages")
         self.assertIn("*.html text eol=lf", attrs, "лендинг может приехать с CRLF и разъехаться байт-в-байт")

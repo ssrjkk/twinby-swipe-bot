@@ -7,18 +7,18 @@
 
 from __future__ import annotations
 
+import ast
 import re
 import subprocess
 import sys
-import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Файл -> регулярка с двумя группами: (полный набор pytest, набор на stdlib).
+# Файл -> регулярка с тремя группами: (набор pytest, stdlib-набор, из них без внешних пакетов).
 CLAIMS: list[tuple[str, re.Pattern[str]]] = [
-    ("README.ru.md", re.compile(r"\*\*Тесты:\*\*\s+(\d+)\s+\(`pytest`\).*?из них\s+(\d+)", re.S)),
-    ("README.md", re.compile(r"suite \((\d+) tests\).*?(\d+) of them also run", re.S)),
+    ("README.ru.md", re.compile(r"\*\*Тесты:\*\*\s+(\d+)\s+\(`pytest`\).*?из них\s+(\d+).*?(\d+) из них", re.S)),
+    ("README.md", re.compile(r"suite \((\d+) tests\).*?(\d+) of them.*?(\d+) of those", re.S)),
 ]
 
 
@@ -48,37 +48,52 @@ def pytest_total() -> int:
     return total
 
 
-def stdlib_total() -> int:
-    """Число тестов, которое реально находит `unittest discover` из корня репозитория.
+def count_tests_in_file(path: Path) -> int:
+    """Число тестов в файле по синтаксическому дереву, без импорта модуля.
 
-    sys.path тут правится руками: скрипту стартовый каталог не подставляет, а без
-    корня репозитория в пути модули с `import config` не загружаются и countTestCases()
-    тихо возвращает меньше, чем запускается.
+    Discovery считает то же самое, но для этого ему нужно импортировать тест, а тест
+    тянет Pillow/FastAPI. AST-подсчёт работает и в окружении без внешних пакетов, и в
+    purity-проверке. Расхождение AST и discovery ловит отдельный pytest-тест.
     """
-    sys.path.insert(0, str(ROOT))
-    try:
-        suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"), pattern="test_stdlib_*.py")
-    finally:
-        if sys.path[0] == str(ROOT):
-            sys.path.pop(0)
-    broken = []
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    total = 0
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
+            total += 1
+        elif isinstance(node, ast.ClassDef):
+            total += sum(
+                1
+                for item in node.body
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test")
+            )
+    return total
 
-    def walk(node: unittest.TestSuite) -> None:
-        for item in node:
-            if isinstance(item, unittest.TestSuite):
-                walk(item)
-            elif type(item).__name__ == "_FailedTest":
-                broken.append(str(item.id()))
 
-    walk(suite)
-    if broken:
-        raise RuntimeError(f"discover() не смог импортировать тесты: {broken}")
-    return suite.countTestCases()
+def stdlib_total() -> int:
+    return sum(count_tests_in_file(path) for path in sorted((ROOT / "tests").glob("test_stdlib_*.py")))
+
+
+def purity_total() -> int:
+    """Сколько stdlib-тестов проходит без единого внешнего пакета (считает другой скрипт)."""
+    res = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "check_stdlib_purity.py"), "--count"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"check_stdlib_purity.py завершился с {res.returncode}: {res.stderr[-300:]}")
+    lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip().isdigit()]
+    if not lines:
+        raise RuntimeError(f"check_stdlib_purity.py не вернул число: {res.stdout[-300:]}")
+    return int(lines[-1])
 
 
 def main() -> int:
     try:
-        real_pytest, real_stdlib = pytest_total(), stdlib_total()
+        real_pytest, real_stdlib, real_pure = pytest_total(), stdlib_total(), purity_total()
     except Exception as exc:  # не молчим: непонятная проверка хуже красной
         print(f"FAIL: {exc}")
         return 1
@@ -92,16 +107,15 @@ def main() -> int:
         if not match:
             problems.append(f"{name}: пропал шаблон с числами тестов — обновите CLAIMS в {Path(__file__).name}")
             continue
-        claim_pytest, claim_stdlib = int(match.group(1)), int(match.group(2))
-        if claim_pytest != real_pytest:
-            problems.append(f"{name}: заявлено {claim_pytest} тестов pytest, собирается {real_pytest}")
-        if claim_stdlib != real_stdlib:
-            problems.append(f"{name}: заявлено {claim_stdlib} stdlib-тестов, обнаружено {real_stdlib}")
+        claims = [int(match.group(i)) for i in (1, 2, 3)]
+        for label, claim, real in zip(("pytest", "stdlib", "без внешних пакетов"), claims, (real_pytest, real_stdlib, real_pure)):
+            if claim != real:
+                problems.append(f"{name}: про {label} написано {claim}, на самом деле {real}")
     if problems:
         for line in problems:
             print(f"FAIL: {line}")
         return 1
-    print(f"OK: pytest {real_pytest}, stdlib {real_stdlib} — обоим README верим")
+    print(f"OK: pytest {real_pytest}, stdlib {real_stdlib}, без внешних пакетов {real_pure} — обоим README верим")
     return 0
 
 
