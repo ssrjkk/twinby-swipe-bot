@@ -385,6 +385,24 @@ def test_har_import_rejects_unknown_platform_empty_and_junk(panel: Harness, tmp_
     assert not (tmp_path / "data" / "api_profiles").exists()
 
 
+def test_har_import_caps_the_body_before_reading_it_all(panel: Harness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Потолок обязан срабатывать до разбора файла: без него один запрос выкладывает в RAM всю запись."""
+    import web.api as web_api
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(web_api, "MAX_HAR_BYTES", 4096)
+    oversized = b'{"log":{"entries":[' + b" " * 5000 + b"]}}"
+    res = panel.client.post(
+        "/api/v1/connection/har-import",
+        files={"file": ("big.har", oversized, "application/json")},
+        data={"platform": "mamba"},
+    )
+    assert res.status_code == 413, f"{res.status_code} {res.text[:160]}"
+    assert "har" in res.json()["detail"].lower(), res.json()
+    assert panel.client.get("/api/v1/health").json()["status"] == "ok"
+    assert not (tmp_path / "data" / "api_profiles").exists()
+
+
 # ============================= В: ключи и шлюзы =============================
 
 

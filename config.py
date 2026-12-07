@@ -1,4 +1,8 @@
+import logging
 import os
+import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Literal
@@ -23,7 +27,69 @@ def write_private_text(path: str | Path, text: str) -> Path:
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(text)
     os.chmod(target, 0o600)
+    if not restrict_to_owner(target):
+        logging.getLogger("heart3.config").warning(
+            "%s: не удалось оставить доступ только текущему аккаунту — секреты читают другие учётные записи.", target
+        )
     return target
+
+
+def windows_account() -> str:
+    """Имя аккаунта процесса в форме `DOMAIN\\user`, которую понимает icacls; пусто, если не удалось узнать."""
+    name = os.environ.get("USERNAME") or os.environ.get("USER") or ""
+    domain = os.environ.get("USERDOMAIN") or ""
+    if not name:
+        return ""
+    return f"{domain}\\{name}" if domain and domain.upper() != name.upper() else name
+
+
+def restrict_to_owner(path: str | Path) -> bool:
+    """Оставить доступ к файлу только у текущего аккаунта.
+
+    На POSIX хватает mode 0600. На Windows os.chmod — декорация: файл наследует ACL папки, и в него
+    смотрятся SYSTEM и локальные администраторы, поэтому наследование снимается явно через icacls.
+    False означает «не проверилось» — сообщать об этом месте как о защищённом нельзя.
+    """
+    target = Path(path)
+    if os.name != "nt":
+        os.chmod(target, 0o600)
+        return True
+    icacls = shutil.which("icacls")
+    grantee = windows_account()
+    if icacls is None or not grantee:
+        return False
+    try:
+        res = subprocess.run(
+            [icacls, str(target), "/inheritance:r", "/grant:r", f"{grantee}:F"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+        )
+    except OSError:
+        return False
+    return res.returncode == 0
+
+
+def private_file_is_owner_only(path: str | Path) -> bool:
+    """Как выглядит доступ к файлу прямо сейчас: False — если у него есть унаследованные или чужие ACE."""
+    target = Path(path)
+    if not target.exists():
+        return True
+    if os.name != "nt":
+        return (target.stat().st_mode & 0o077) == 0
+    icacls = shutil.which("icacls")
+    if icacls is None:
+        return False
+    try:
+        res = subprocess.run([icacls, str(target)], capture_output=True, text=True, errors="replace")
+    except OSError:
+        return False
+    if res.returncode != 0:
+        return False
+    flags = re.findall(r":\(([^)]*)\)", res.stdout)
+    if not flags or any("I" in entry for entry in flags):
+        return False
+    return any(entry in ("F", "RX", "R", "M") for entry in flags)
 
 
 def upsert_env_values(values: dict[str, str], path: str | Path = ".env") -> Path:

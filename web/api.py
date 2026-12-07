@@ -133,6 +133,10 @@ def _consume_ws_ticket(ticket: str) -> bool:
 
 MUTATION_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
+# Реальные .har записи весят единицы-десятки мегабайт; потолок нужен, чтобы один
+# запрос не выкладывал RAM процесса целиком.
+MAX_HAR_BYTES = 32 * 1024 * 1024
+
 
 def _mutation_origin_allowed(origin: str | None) -> bool:
     """Браузер шлёт Origin на любой POST/PUT/PATCH/DELETE, даже без тела и без preflight.
@@ -725,7 +729,12 @@ def create_web_app(
         plat = platform.strip().lower()
         if plat not in GLOBAL_DATING_REGISTRY:
             raise HTTPException(status_code=404, detail=f"Неизвестная платформа: {plat}")
-        raw = await file.read()
+        raw = await file.read(MAX_HAR_BYTES + 1)
+        if len(raw) > MAX_HAR_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f".har больше {MAX_HAR_BYTES // (1024 * 1024)} МБ — сократите сессию записи.",
+            )
         if not raw:
             raise HTTPException(status_code=400, detail="Пустой .har файл.")
         fd, tmp_name = tempfile.mkstemp(suffix=".har")

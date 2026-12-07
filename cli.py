@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ai.chat_agent import AutonomousChatAgent
 from ai.universal_llm import PROVIDER_PRESETS, UniversalAIGateway
-from config import configure_utf8_console, settings, write_private_text
+from config import configure_utf8_console, private_file_is_owner_only, settings, write_private_text
 from core.adapters_registry import GLOBAL_DATING_REGISTRY, resolve_platform_defaults
 from core.factory import list_verified_api_profiles
 from core.ui_driver import MobileUIDriverFallback
@@ -184,6 +184,11 @@ async def _cmd_doctor() -> int:
     print(f"MODE={settings.mode} | PLATFORM={settings.platform} | DRY_RUN={settings.dry_run}")
     print(f"AI_PROVIDER={settings.ai_provider} | MODEL={settings.llm_model} | BASE_URL={settings.llm_base_url}")
     print(f"VISUAL_BACKEND={_resolve_visual_backend()} | DB={settings.database_url}")
+    if Path(".env").exists():
+        if private_file_is_owner_only(".env"):
+            print("ENV_ACL=owner-only — .env открывает только текущая учётная запись")
+        else:
+            print("ENV_ACL=SHARED — у .env остались наследуемые ACE; пересохраните настройки в панели или heart3 setup")
     return await _cmd_test_ai()
 
 

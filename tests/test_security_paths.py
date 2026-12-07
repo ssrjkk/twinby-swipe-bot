@@ -1,13 +1,17 @@
 import asyncio
+import importlib.util
 import os
 import re
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from ai import calendar_tool
-from config import upsert_env_values, write_private_text
+from config import private_file_is_owner_only, restrict_to_owner, upsert_env_values, windows_account, write_private_text
 from core.adapters import declarative_client
 from core.adapters.declarative_client import DeclarativeRestDatingClient
 from core.safe_names import safe_filename
@@ -79,6 +83,60 @@ class TestPrivateEnvWrites(unittest.TestCase):
             self.assertEqual(text.splitlines()[-1], "LLM_API_KEY=firstsecond")
             if os.name != "nt":
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_owner_only_check_agrees_with_the_real_acl(self) -> None:
+        """На Windows mode 0600 — фикция: проверка обязана смотреть ACL, а не биты режима."""
+        if os.name != "nt" or shutil.which("icacls") is None:
+            self.skipTest("icacls есть только на Windows")
+        with tempfile.TemporaryDirectory() as tmp:
+            plain = Path(tmp) / "plain.env"
+            plain.write_text("TOKEN=secret\n", encoding="utf-8")
+            inherited = "(I)" in subprocess.run(
+                ["icacls", str(plain)], capture_output=True, text=True, errors="replace"
+            ).stdout
+            self.assertEqual(private_file_is_owner_only(plain), not inherited, "проверка видит ACL иначе, чем icacls")
+
+            priv = Path(tmp) / ".env"
+            write_private_text(priv, "TOKEN=secret\n")
+            self.assertTrue(private_file_is_owner_only(priv), "после записи файл всё ещё читают чужие учётные записи")
+            out = subprocess.run(["icacls", str(priv)], capture_output=True, text=True, errors="replace").stdout
+            self.assertNotIn("(I)", out, f"наследуемые ACE не сняты: {out}")
+            self.assertIn(windows_account(), out, f"текущий аккаунт потерял доступ: {out}")
+
+    def test_windows_hardening_branch_spawns_icacls(self) -> None:
+        """Ветка Windows обязана вызывать icacls списком аргументов, а не через оболочку."""
+        seen: dict = {}
+
+        def fake_run(cmd, **kwargs):
+            seen["cmd"] = cmd
+            seen["kwargs"] = kwargs
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / ".env"
+            target.write_text("TOKEN=secret\n", encoding="utf-8")
+            with patch("config.os.name", "nt"), patch("config.shutil.which", return_value="icacls"), patch(
+                "config.subprocess.run", side_effect=fake_run
+            ):
+                self.assertTrue(restrict_to_owner(target))
+        argv = seen["cmd"]
+        self.assertTrue(all(isinstance(a, str) for a in argv), argv)
+        self.assertEqual(argv[0], "icacls")
+        self.assertIn("/inheritance:r", argv, "наследование ACE никто не снимает")
+        self.assertIn("/grant:r", argv)
+        self.assertTrue(argv[-1].endswith(":F"), f"доступ выдаётся не текущему аккаунту: {argv}")
+        self.assertFalse(seen["kwargs"].get("shell", False), "icacls запускается через оболочку")
+
+    def test_posix_branch_never_spawns_a_process(self) -> None:
+        if os.name == "nt":
+            self.skipTest("проверяется ветка POSIX")
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / ".env"
+            target.write_text("TOKEN=secret\n", encoding="utf-8")
+            with patch("config.subprocess.run", side_effect=AssertionError("лишний запуск процесса")):
+                self.assertTrue(restrict_to_owner(target))
+            self.assertTrue(private_file_is_owner_only(target))
+            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
 
 
 class TestEnterpriseComposeHardening(unittest.TestCase):
@@ -167,6 +225,40 @@ class TestPanelAndBotSecretHandling(unittest.TestCase):
         self.assertNotIn("secrets", sent[0])
         self.assertNotIn("abc", sent[0])
         self.assertNotIn("/home/user", sent[0])
+
+
+class TestTestCountingAuthority(unittest.TestCase):
+    """AST-подсчёт stdlib-набора обязан совпадать с discovery, иначе README считает не то."""
+
+    def test_ast_count_matches_discovery(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        spec = importlib.util.spec_from_file_location("check_docs_claims", root / "scripts" / "check_docs_claims.py")
+        self.assertIsNotNone(spec, "scripts/check_docs_claims.py не найден")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        suite = unittest.defaultTestLoader.discover(str(root / "tests"), pattern="test_stdlib_*.py")
+        self.assertEqual(
+            module.stdlib_total(),
+            suite.countTestCases(),
+            "AST и discovery разошлись: в stdlib-наборе появились тесты, добавляемые на лету",
+        )
+
+    def test_purity_check_runs_in_its_own_process(self) -> None:
+        """Блокиратор импортов живёт в отдельном процессе: в текущем он сломал бы остальные тесты."""
+        root = Path(__file__).resolve().parent.parent
+        res = subprocess.run(
+            [sys.executable, str(root / "scripts" / "check_stdlib_purity.py"), "--count"],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        self.assertEqual(res.returncode, 0, f"check_stdlib_purity.py --count упал: {res.stderr[-300:]}")
+        numbers = [ln.strip() for ln in res.stdout.splitlines() if ln.strip().isdigit()]
+        self.assertTrue(numbers, f"скрипт не вернул число: {res.stdout[-300:]}")
+        self.assertGreater(int(numbers[-1]), 0, "без внешних пакетов не проходит ни один тест")
+        self.assertLess(int(numbers[-1]), 500, "подсчёт выглядет мусорным")
 
 
 if __name__ == "__main__":

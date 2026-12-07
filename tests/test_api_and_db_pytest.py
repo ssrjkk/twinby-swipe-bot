@@ -6,6 +6,7 @@
 """
 import asyncio
 import re
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -583,3 +584,58 @@ async def test_ui_only_platform_without_session_sends_nothing(tmp_path: Path) ->
     assert await worker._perform_swipe(_candidate("twinby"), True) is True, "api-мэтч потерян"
     assert counted.call_count == 2
     client.swipe.assert_awaited_once()
+
+
+class _StalledSocket:
+    """Клиент, который перестал читать: его send_text висит навсегда."""
+
+    def __init__(self) -> None:
+        self._gate: asyncio.Event = asyncio.Event()
+
+    async def send_text(self, message: str) -> None:
+        await self._gate.wait()
+
+
+class _GoodSocket:
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+
+    async def send_text(self, message: str) -> None:
+        self.sent.append(message)
+
+
+class _BrokenSocket:
+    async def send_text(self, message: str) -> None:
+        raise RuntimeError("socket is closed")
+
+
+async def test_publish_does_not_wait_for_a_client_that_stopped_reading() -> None:
+    """Одна зависшая вкладка панели не имеет права тормозить рабочий цикл воркера."""
+    from web.events import RealtimeEventBus
+
+    bus = RealtimeEventBus()
+    good, stalled, broken = _GoodSocket(), _StalledSocket(), _BrokenSocket()
+    bus._connections.update({good, stalled, broken})
+
+    await asyncio.wait_for(bus.publish("swipe", {"decision": "like"}), timeout=5)
+
+    assert good.sent and '"swipe"' in good.sent[0]
+    assert stalled not in bus._connections, "молчаливый клиент остался в шине"
+    assert broken not in bus._connections, "сломанный клиент остался в шине"
+    assert bus._connections == {good}
+
+
+async def test_stalled_subscribers_cost_the_bus_one_timeout_not_each() -> None:
+    """Восемь молчаливых вкладок должны стоить шине один таймаут: по таймауту на каждого — это очередь."""
+    from web.events import SEND_TIMEOUT_SECONDS, RealtimeEventBus
+
+    bus = RealtimeEventBus()
+    stalled = [_StalledSocket() for _ in range(8)]
+    bus._connections.update(stalled)
+
+    started = time.monotonic()
+    await asyncio.wait_for(bus.publish("swipe", {"decision": "like"}), timeout=12)
+    took = time.monotonic() - started
+
+    assert took < SEND_TIMEOUT_SECONDS + 1.5, f"разнос занял {took:.2f}s — подписчики ждут по очереди"
+    assert not bus._connections, "зависшие клиенты не убраны из шины"

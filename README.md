@@ -19,10 +19,13 @@ Telegram bot. The full Russian documentation is in [README.ru.md](README.ru.md).
 
 ## Tests
 
-`pytest` runs the full suite (131 tests), and 52 of them also run on the standard
-library alone via `python -m unittest discover -s tests -p "test_stdlib_*.py"`. CI
-checks both numbers against the real suite (`python scripts/check_docs_claims.py`)
-and fails below the pinned coverage threshold.
+`pytest` runs the full suite (139 tests), 52 of them are collected as a
+standard-library set via `python -m unittest discover -s tests -p "test_stdlib_*.py"`,
+and 36 of those run without a single third-party package
+(`python scripts/check_stdlib_purity.py`). The remaining 16 sit in
+`test_stdlib_e2e.py` and `test_stdlib_environments.py`, which import Pillow and the
+FastAPI stack. CI checks all three numbers against the real suite
+(`python scripts/check_docs_claims.py`) and fails below the pinned coverage threshold.
 
 ## Operating modes
 
@@ -58,8 +61,10 @@ The service exposes a landing page and `/dashboard` on port 8080. Binding outsid
 loopback requires `WEB_API_TOKEN`; the token is accepted only in the `X-API-Token`
 header (never in a query string), the live feed uses a single-use 30-second ticket
 from `GET /api/v1/ws-ticket`, and writes from a foreign `Origin` get `403`. CORS
-origins must be explicit. API keys are masked to their last four characters, and
-`.env` writes are restricted to the owner.
+origins must be explicit. API keys are masked to their last four characters. `.env` writes end up
+owner-only: mode `0600` on POSIX, and on Windows, where `os.chmod` is decorative, the inherited
+access entries are dropped with `icacls /inheritance:r` and full control is granted to the current
+account alone. `heart3 doctor` prints `ENV_ACL=owner-only` (or `ENV_ACL=SHARED`) to show the verdict.
 
 Telegram mode requires both `TG_BOT_TOKEN` and a positive `TG_ADMIN_ID`.
 
