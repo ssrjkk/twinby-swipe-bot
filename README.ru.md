@@ -128,3 +128,5 @@ python scripts/sync_to_repo.py --target ./twinby-swipe-bot --clone --commit --pu
 - [Integration guide](AGENT_INTEGRATION_GUIDE.md)
 - [Security](SECURITY.md)
 - [Website](https://ssrjkk.github.io/twinby-swipe-bot/)
+
+**Сделано [ssrjkk](https://github.com/ssrjkk).**
