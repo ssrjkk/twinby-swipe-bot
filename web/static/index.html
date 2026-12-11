@@ -207,12 +207,80 @@
       transition: all 0.2s;
     }
     .gh-link:hover { background: var(--rose); color: #fff; }
-    @media (max-width: 640px) { header { flex-wrap: wrap; gap: 12px 18px; justify-content: center; } nav { flex-wrap: wrap; justify-content: center; gap: 10px 18px; } nav a { white-space: nowrap; } }
+    .landing-header {
+      display: grid;
+      grid-template-columns: auto auto minmax(0, 1fr);
+      gap: 14px;
+    }
+    .landing-header .logo i {
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 44px;
+      border: 1px solid var(--rose-border);
+      border-radius: 16px;
+      color: var(--rose-ink);
+      background: var(--surface);
+      font-size: 1.3rem;
+    }
+    .landing-header .gh-link, .landing-header nav a {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+    }
+    .landing-header nav { justify-content: flex-end; gap: clamp(14px, 2.6vw, 28px); }
+    .landing-header nav a { font-weight: 700; }
+    .skip-link {
+      position: absolute;
+      top: 8px;
+      left: 24px;
+      z-index: 2;
+      transform: translateY(-180%);
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: var(--rose-ink);
+      color: #fff;
+    }
+    .skip-link:focus { transform: none; }
+    :where(.landing-header a, .hero a, .skip-link):focus-visible {
+      outline: 2px solid var(--rose-ink);
+      outline-offset: 3px;
+    }
+    main, main > section { scroll-margin-top: 16px; }
+
+    @media (max-width: 640px) {
+      .landing-header {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 12px;
+        padding: 14px 0 16px;
+      }
+      .landing-header nav {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 2px;
+        padding: 2px;
+        border: 1px solid var(--rose-border);
+        border-radius: 16px;
+        background: var(--surface);
+      }
+      .landing-header nav a {
+        padding: 0 2px;
+        border-radius: 12px;
+        white-space: nowrap;
+        font-size: 0.8rem;
+      }
+      .landing-header nav a:hover { background: var(--rose-soft); }
+      .landing-header .logo { justify-self: start; }
+    }
 
     .hero {
       text-align: center;
-      padding: 80px 0 48px;
-      max-width: 760px;
+      padding: clamp(40px, 7.4vw, 108px) 0 36px;
+      max-width: 790px;
       margin: 0 auto;
     }
     .tag {
@@ -229,11 +297,12 @@
       margin-bottom: 20px;
     }
     h1 {
-      font-size: clamp(2.6rem, 5vw, 4.1rem);
-      line-height: 1.06;
-      font-weight: 700;
-      letter-spacing: -0.03em;
-      margin-bottom: 20px;
+      font-size: clamp(2.55rem, 6.2vw, 5.2rem);
+      line-height: 1.02;
+      font-weight: 850;
+      letter-spacing: -0.047em;
+      margin-bottom: 18px;
+      text-wrap: balance;
     }
     h1 em {
       font-style: normal;
@@ -241,15 +310,38 @@
       color: var(--rose);
       font-size: 1em;
     }
+    @media (min-width: 921px) {
+      .hero { padding-top: clamp(70px, 6.6vw, 96px); }
+      .hero h1 { font-size: clamp(3rem, 4.9vw, 4.25rem); text-wrap: wrap; }
+    }
     @media (max-width: 380px) {
       h1 { font-size: clamp(2.2rem, 11vw, 2.6rem); }
     }
     .hero p {
-      font-size: 1.08rem;
+      max-width: 46ch;
+      margin: 0 auto 24px;
+      font-size: clamp(1rem, 1.5vw, 1.18rem);
       color: var(--muted);
-      margin-bottom: 32px;
+      line-height: 1.55;
+      text-wrap: pretty;
     }
-    .actions { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+    .actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+    .hero .actions a { min-height: 48px; display: inline-flex; align-items: center; justify-content: center; }
+    .hero .btn-primary { background: var(--rose-ink); }
+    .hero .btn-secondary:hover { border-color: var(--rose-ink); }
+    @media (max-width: 640px) {
+      .hero { padding-top: 38px; }
+      .hero .tag { margin-bottom: 14px; }
+      .hero .actions a { padding-inline: 14px; }
+    }
+    @media (max-width: 365px) {
+      .hero .actions { display: grid; grid-template-columns: 1fr; }
+      .hero .actions noscript a { width: 100%; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .landing-header a, .hero a { transition: none; }
+      .hero .btn-primary:hover { transform: none; }
+    }
     .btn-primary {
       background: var(--rose);
       color: #fff;
@@ -277,7 +369,8 @@
     .trace {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
-      margin-top: 36px;
+      margin: 30px auto 0;
+      max-width: 610px;
       border-block: 1px solid var(--rose-border);
     }
     .trace span {
@@ -286,7 +379,8 @@
       color: var(--muted);
     }
     .trace b { color: var(--rose); margin-right: 8px; }
-    @media (max-width: 640px) { .trace { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 640px) { .trace { grid-template-columns: 1fr 1fr; margin-top: 24px; } }
+    @media (max-width: 380px) { .trace span { font-size: 0.72rem; } }
 
     .stats {
       display: grid;
@@ -434,6 +528,7 @@
     }
     footer a { color: var(--rose); text-decoration: none; }
   </style>
+  <noscript><style>.panel-cta { display: none !important; }</style></noscript>
 </head>
 <body>
   <div class="blobs" aria-hidden="true">
@@ -448,34 +543,36 @@
   </div>
 
 
-  <!-- Плавающие розовые пузыри -->
-  <div class="container">
-    <header>
-      <a href="#" class="logo"><i>&lt;3</i></a>
-      <nav>
-        <a href="#how">как работает</a>
-        <a href="#pure">как ищет в Pure</a>
-        <a href="#platforms">все дейтинги</a>
-        <a href="#agents">агенты</a>
+  <div class="container" id="top">
+    <a href="#main-content" class="skip-link">К содержанию</a>
+    <header class="landing-header">
+      <a href="#top" class="logo" aria-label="&lt;3 — наверх"><i>&lt;3</i></a>
+      <a href="https://github.com/ssrjkk/twinby-swipe-bot" class="gh-link">GitHub</a>
+      <nav aria-label="Разделы лендинга">
+        <a href="#how">Обзор</a>
+        <a href="#pure">Pure</a>
+        <a href="#platforms">Платформы</a>
+        <a href="#agents">Агенты</a>
       </nav>
-      <a href="https://github.com/ssrjkk/twinby-swipe-bot" class="gh-link">GitHub ↗</a>
     </header>
 
-    <div class="hero">
-      <span class="tag">&lt;3 · ai matchmaking agent</span>
-      <h1>Ваши критерии.<br><em>Осмысленный</em> выбор.</h1>
-      <p>&lt;3 смотрит на анкету вашими глазами во всех дейтинг-приложениях России и мира: проверяет фото через InsightFace, вычисляет AI-совместимость даже без встроенных процентов (Pure, Tinder, VK, Мамба), ведет переписку через LangGraph и бронирует встречу в Google Calendar.</p>
+    <main id="main-content" tabindex="-1">
+    <section class="hero" aria-labelledby="hero-title">
+      <span class="tag">&lt;3 · локальный помощник</span>
+      <h1 id="hero-title">Ваши критерии.<br><em>Осмысленный</em> выбор.</h1>
+      <p>Помощник для дейтинга с локальной панелью. Задайте свои критерии и посмотрите, почему анкета подходит или нет.</p>
       <div class="actions">
-        <a href="/dashboard" class="btn-primary">Открыть Control Panel</a>
+        <a href="/dashboard" class="btn-primary panel-cta">Открыть панель</a>
+        <noscript><a href="https://github.com/ssrjkk/twinby-swipe-bot#быстрый-старт" class="btn-primary">Инструкция по запуску</a></noscript>
         <a href="#platforms" class="btn-secondary">Все 28 платформ</a>
       </div>
-      <div class="trace" aria-label="Логика решения агента">
-        <span><b>01</b> Face gate</span>
-        <span><b>02</b> Vibe score</span>
-        <span><b>03</b> Confidence</span>
-        <span><b>04</b> Action</span>
+      <div class="trace" aria-label="Что учитывает помощник">
+        <span><b>01</b> Фото</span>
+        <span><b>02</b> Совместимость</span>
+        <span><b>03</b> Уверенность</span>
+        <span><b>04</b> Решение</span>
       </div>
-    </div>
+    </section>
 
     <div class="stats">
       <div class="stat-card"><b>UI-Vision</b><span>рабочий контур: ADB / Appium + VLM</span></div>
@@ -590,6 +687,8 @@
       </div>
     </section>
 
+    </main>
+
     <footer>
       <span>&lt;3 · ваши критерии. осмысленный выбор.</span>
       <span><a href="https://github.com/ssrjkk/twinby-swipe-bot">GitHub ↗</a> · <a href="https://ssrjkk.github.io/">все проекты ↗</a></span>
@@ -622,7 +721,7 @@
       const panelLink = document.querySelector('a.btn-primary[href="/dashboard"]');
       if (panelLink) {
         panelLink.href = 'https://github.com/ssrjkk/twinby-swipe-bot#быстрый-старт';
-        panelLink.textContent = 'Запустить локально ↗';
+        panelLink.textContent = 'Запустить локально';
       }
     }
   </script>
