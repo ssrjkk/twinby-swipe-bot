@@ -77,3 +77,5 @@ Telegram mode requires both `TG_BOT_TOKEN` and a positive `TG_ADMIN_ID`.
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+**Made by [ssrjkk](https://github.com/ssrjkk).**
