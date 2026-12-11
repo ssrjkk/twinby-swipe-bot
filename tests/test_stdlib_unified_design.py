@@ -11,7 +11,7 @@ LANDING = (ROOT / "index.html").read_text(encoding="utf-8")
 DASH = (ROOT / "web/static/dashboard.html").read_text(encoding="utf-8")
 
 # Жёсткая инвариантная палитра гайда: эти семь токенов обязаны совпадать на обеих страницах.
-CORE_TOKENS = ("--bg", "--surface", "--text", "--muted", "--rose", "--rose-soft", "--rose-border")
+CORE_TOKENS = ("--bg", "--surface", "--surface-shadow", "--text", "--muted", "--rose", "--rose-soft", "--rose-border", "--mono")
 
 
 def css_vars(src: str) -> dict[str, str]:
@@ -157,37 +157,42 @@ class TestUnifiedDesignLanguage(unittest.TestCase):
         for name, src in (("index.html", LANDING), ("dashboard.html", DASH)):
             self.assertEqual(len(re.findall(r'<div class="blob blob-\d"', src)), 3, f"blob count in {name}")
             self.assertEqual(len(re.findall(r'<div class="orb orb-\d"', src)), 5, f"orb count in {name}")
-            self.assertEqual(len(re.findall(r"(?m)^\s*\.blob-\d\s*\{", src)), 3, f"blob rules in {name}")
-            self.assertEqual(len(re.findall(r"(?m)^\s*\.orb-\d\s*\{", src)), 5, f"orb rules in {name}")
+            desktop = src.split("@media (max-width: 920px)", 1)[0]
+            self.assertEqual(len(re.findall(r"(?m)^\s*\.blob-\d\s*\{", desktop)), 3, f"blob rules in {name}")
+            self.assertEqual(len(re.findall(r"(?m)^\s*\.orb-\d\s*\{", desktop)), 5, f"orb rules in {name}")
             self.assertEqual(
-                sorted(set(re.findall(r"@keyframes (\w+)", src))),
-                ["floatOrb", "riseBubble"],
+                sorted(set(re.findall(r"@keyframes ([\w-]+)", src))),
+                ["bubble-drift"],
                 f"animation set changed in {name}",
             )
-            self.assertIn('class="blobs"', src, f"bubble layer missing in {name}")
-            self.assertIn("prefers-reduced-motion", src, f"reduced-motion guard missing in {name}")
+            self.assertRegex(src, r'<div class="blobs(?: blobs-panel)?" aria-hidden="true">')
+            self.assertRegex(src, r"prefers-reduced-motion: reduce\)\s*\{\s*\.orb\s*\{\s*animation: none;")
+            self.assertEqual(declarations(rule_body(src, ".blobs"))["pointer-events"], "none")
+            self.assertIn(".orb::before, .orb::after", src)
 
-    def test_03_bubble_and_blob_animations_are_identical(self) -> None:
-        for kf in ("floatOrb", "riseBubble"):
-            self.assertEqual(
-                keyframes_body(LANDING, kf),
-                keyframes_body(DASH, kf),
-                f"@keyframes {kf} diverged between landing and dashboard",
-            )
-            self.assertIn("0%", keyframes_body(DASH, kf))
+    def test_03_bubble_material_and_drift_are_identical(self) -> None:
+        self.assertEqual(keyframes_body(LANDING, "bubble-drift"), keyframes_body(DASH, "bubble-drift"))
+        self.assertIn("from", keyframes_body(DASH, "bubble-drift"))
+        for selector in (".blobs", ".orb", ".orb::before", ".orb::after"):
+            self.assertEqual(rule_body(LANDING, selector), rule_body(DASH, selector))
+        self.assertEqual(declarations(rule_body(DASH, ".blobs-panel"))["opacity"], "0.7")
 
-    def test_04_typography_stack_is_shared_and_serif_italic_is_actually_used(self) -> None:
+    def test_04_typography_stack_is_shared_and_nunito_anchors_the_headline(self) -> None:
         landing_link = re.search(r"fonts\.googleapis\.com/css2\?([^\"]+)", LANDING)
         dash_link = re.search(r"fonts\.googleapis\.com/css2\?([^\"]+)", DASH)
         self.assertIsNotNone(landing_link)
         self.assertIsNotNone(dash_link)
         self.assertEqual(landing_link.group(1), dash_link.group(1), "Google Fonts payloads differ")
+        self.assertIn("family=Nunito:wght@400..800", landing_link.group(1))
         for name, src in (("index.html", LANDING), ("dashboard.html", DASH)):
-            for family in ("Instrument Serif", "Plus Jakarta Sans", "JetBrains Mono"):
+            for family in ("Nunito", "JetBrains Mono"):
                 self.assertIn(family, src, f"{family} not used in {name}")
-            self.assertIn("'Instrument Serif', Georgia, serif", src, f"serif italic accent unused in {name}")
-            self.assertIn("font-style: italic", src, f"italic accent style missing in {name}")
-        self.assertIn("<em>Control Panel</em>", DASH, "serif italic accent missing in the panel header")
+            self.assertIn("'Nunito', system-ui", src, f"Nunito is not the UI font in {name}")
+            accent = declarations(rule_body(src, "h1 em"))
+            self.assertEqual(accent["font-style"], "normal")
+            self.assertEqual(accent["font-weight"], "750")
+            self.assertEqual(accent["color"], "var(--rose)")
+        self.assertIn("<em>Control Panel</em>", DASH, "panel logo accent missing")
 
     def test_05_glass_card_recipe_is_copied_verbatim(self) -> None:
         landing_card, dash_card = declarations(rule_body(LANDING, ".card")), declarations(rule_body(DASH, ".card"))
@@ -425,7 +430,7 @@ class TestUnifiedDesignLanguage(unittest.TestCase):
         """На 390px шапка обязана переноситься: без этого документ шире вьюпорта на 46px."""
         static_idx = (ROOT / "web/static/index.html").read_text(encoding="utf-8")
         for name, src in (("index.html", LANDING), ("web/static/index.html", static_idx)):
-            media = re.search(r"@media \(max-width: 640px\) \{(.*?)\}\s*\n", src, flags=re.DOTALL)
+            media = re.search(r"@media \(max-width: 640px\) \{\s*(header\s*\{.*?)\}\s*\n", src, flags=re.DOTALL)
             self.assertIsNotNone(media, f"{name}: нет мобильной правки шапки")
             block = re.sub(r"\s+", " ", media.group(1))
             self.assertIn("header { flex-wrap: wrap", block, f"{name}: header не переносится на мобильном")
