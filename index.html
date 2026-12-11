@@ -310,6 +310,10 @@
       color: var(--rose);
       font-size: 1em;
     }
+    @media (min-width: 921px) {
+      .hero { padding-top: clamp(70px, 6.6vw, 96px); }
+      .hero h1 { font-size: clamp(3rem, 4.9vw, 4.25rem); text-wrap: wrap; }
+    }
     @media (max-width: 380px) {
       h1 { font-size: clamp(2.2rem, 11vw, 2.6rem); }
     }
@@ -543,7 +547,7 @@
     <a href="#main-content" class="skip-link">К содержанию</a>
     <header class="landing-header">
       <a href="#top" class="logo" aria-label="&lt;3 — наверх"><i>&lt;3</i></a>
-      <a href="https://github.com/ssrjkk/twinby-swipe-bot" class="gh-link">GitHub ↗</a>
+      <a href="https://github.com/ssrjkk/twinby-swipe-bot" class="gh-link">GitHub</a>
       <nav aria-label="Разделы лендинга">
         <a href="#how">Обзор</a>
         <a href="#pure">Pure</a>
@@ -717,7 +721,7 @@
       const panelLink = document.querySelector('a.btn-primary[href="/dashboard"]');
       if (panelLink) {
         panelLink.href = 'https://github.com/ssrjkk/twinby-swipe-bot#быстрый-старт';
-        panelLink.textContent = 'Запустить локально ↗';
+        panelLink.textContent = 'Запустить локально';
       }
     }
   </script>
