@@ -177,18 +177,22 @@ class TestUnifiedDesignLanguage(unittest.TestCase):
             self.assertEqual(rule_body(LANDING, selector), rule_body(DASH, selector))
         self.assertEqual(declarations(rule_body(DASH, ".blobs-panel"))["opacity"], "0.7")
 
-    def test_04_typography_stack_is_shared_and_serif_italic_is_actually_used(self) -> None:
+    def test_04_typography_stack_is_shared_and_nunito_anchors_the_headline(self) -> None:
         landing_link = re.search(r"fonts\.googleapis\.com/css2\?([^\"]+)", LANDING)
         dash_link = re.search(r"fonts\.googleapis\.com/css2\?([^\"]+)", DASH)
         self.assertIsNotNone(landing_link)
         self.assertIsNotNone(dash_link)
         self.assertEqual(landing_link.group(1), dash_link.group(1), "Google Fonts payloads differ")
+        self.assertIn("family=Nunito:wght@400..800", landing_link.group(1))
         for name, src in (("index.html", LANDING), ("dashboard.html", DASH)):
-            for family in ("Instrument Serif", "Plus Jakarta Sans", "JetBrains Mono"):
+            for family in ("Nunito", "JetBrains Mono"):
                 self.assertIn(family, src, f"{family} not used in {name}")
-            self.assertIn("'Instrument Serif', Georgia, serif", src, f"serif italic accent unused in {name}")
-            self.assertIn("font-style: italic", src, f"italic accent style missing in {name}")
-        self.assertIn("<em>Control Panel</em>", DASH, "serif italic accent missing in the panel header")
+            self.assertIn("'Nunito', system-ui", src, f"Nunito is not the UI font in {name}")
+            accent = declarations(rule_body(src, "h1 em"))
+            self.assertEqual(accent["font-style"], "normal")
+            self.assertEqual(accent["font-weight"], "750")
+            self.assertEqual(accent["color"], "var(--rose)")
+        self.assertIn("<em>Control Panel</em>", DASH, "panel logo accent missing")
 
     def test_05_glass_card_recipe_is_copied_verbatim(self) -> None:
         landing_card, dash_card = declarations(rule_body(LANDING, ".card")), declarations(rule_body(DASH, ".card"))
