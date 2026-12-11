@@ -26,7 +26,8 @@
   <style>
     :root {
       --bg: #fffbfc;
-      --surface: rgba(255, 255, 255, 0.78);
+      --surface: rgba(255, 255, 255, 0.86);
+      --surface-shadow: 0 16px 33px -25px rgba(159, 18, 57, 0.38);
       --text: #1c1015;
       --muted: #6e5660;
       --rose: #e11d48;
@@ -47,66 +48,124 @@
       position: relative;
     }
 
-    /* Оригинальные розовые пузыри (плавающие сферы + глянцевые розовые пузырьки на фоне) */
+    /* Soap-film bubbles: a soft wash behind a few well-defined, glossy spheres. */
     .blobs {
-      position: fixed;
-      inset: 0;
+      position: absolute;
+      inset: 0 0 auto;
+      height: min(850px, 100%);
+      overflow: hidden;
       pointer-events: none;
       z-index: 0;
-      overflow: hidden;
     }
-    .blob {
-      position: absolute;
-      border-radius: 50%;
-      animation: floatOrb 15s ease-in-out infinite alternate;
-    }
-    /* Мягкие розовые облака-пузыри */
+    .blobs-panel { opacity: 0.7; }
+    .blob, .orb { position: absolute; border-radius: 50%; }
     .blob-1 {
-      width: 480px; height: 480px;
-      top: -110px; left: -90px;
-      background: radial-gradient(circle at 35% 35%, rgba(255, 182, 193, 0.9), rgba(244, 63, 94, 0.28) 65%, transparent 100%);
-      filter: blur(45px);
+      width: 520px; height: 440px;
+      top: -138px; left: -142px;
+      background: radial-gradient(ellipse, #ffd6e0 0%, #ffe4ed 34%, transparent 70%);
     }
     .blob-2 {
-      width: 540px; height: 540px;
-      top: 16%; right: -140px;
-      background: radial-gradient(circle at 40% 40%, rgba(251, 207, 232, 0.95), rgba(225, 29, 72, 0.22) 68%, transparent 100%);
-      filter: blur(50px);
-      animation-delay: -5s;
+      width: 620px; height: 530px;
+      top: 88px; right: -228px;
+      background: radial-gradient(ellipse, #f9ddf0 0%, #ffe8f3 34%, transparent 70%);
     }
     .blob-3 {
-      width: 420px; height: 420px;
-      bottom: -90px; left: 15%;
-      background: radial-gradient(circle at 30% 30%, rgba(254, 205, 211, 0.9), rgba(244, 63, 94, 0.25) 70%, transparent 100%);
-      filter: blur(45px);
-      animation-delay: -9s;
+      width: 460px; height: 300px;
+      top: 510px; left: -150px;
+      background: radial-gradient(ellipse, #ffe2dd 0%, #fff2ef 38%, transparent 70%);
     }
-    /* Выраженные полупрозрачные розовые пузыри с бликом */
     .orb {
+      --orb-petal: rgba(252, 180, 199, 0.7);
+      --orb-rim: rgba(227, 114, 161, 0.34);
+      --orb-reflection: rgba(255, 245, 218, 0.94);
+      width: var(--diameter);
+      aspect-ratio: 1;
+      display: block;
+      pointer-events: none;
+      border: 1px solid rgba(255, 255, 255, 0.9);
+      background:
+        radial-gradient(circle at 31% 24%, rgba(255, 255, 255, 0.98), transparent 34%),
+        radial-gradient(ellipse at 71% 77%, var(--orb-reflection), transparent 51%),
+        radial-gradient(circle at 38% 37%, #fff8fb 2%, var(--orb-petal) 61%, var(--orb-rim) 100%);
+      box-shadow:
+        inset -6px -7px 15px var(--orb-rim),
+        inset 2px 1px 7px rgba(255, 255, 255, 0.95),
+        0 12px 24px -12px rgba(159, 18, 57, 0.35);
+      animation: bubble-drift var(--duration, 16s) ease-in-out var(--delay, 0s) infinite alternate;
+    }
+    .orb::before, .orb::after {
+      content: "";
       position: absolute;
+      display: block;
       border-radius: 50%;
-      background: radial-gradient(circle at 30% 28%, rgba(255, 255, 255, 0.9) 0%, rgba(255, 192, 203, 0.55) 28%, rgba(244, 63, 94, 0.22) 72%, rgba(225, 29, 72, 0.08) 100%);
-      box-shadow: inset -8px -8px 20px rgba(225, 29, 72, 0.14), inset 6px 6px 14px rgba(255, 255, 255, 0.85), 0 12px 30px rgba(244, 63, 94, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.75);
-      animation: riseBubble 18s ease-in-out infinite alternate;
+      pointer-events: none;
     }
-    .orb-1 { width: 130px; height: 130px; top: 14%; left: 11%; animation-duration: 13s; }
-    .orb-2 { width: 84px; height: 84px; top: 28%; right: 14%; animation-duration: 16s; animation-delay: -3s; }
-    .orb-3 { width: 165px; height: 165px; top: 58%; right: 7%; animation-duration: 20s; animation-delay: -7s; }
-    .orb-4 { width: 64px; height: 64px; top: 46%; left: 6%; animation-duration: 12s; animation-delay: -2s; }
-    .orb-5 { width: 110px; height: 110px; bottom: 12%; left: 32%; animation-duration: 17s; animation-delay: -6s; }
+    .orb::before {
+      inset: 16% auto auto 18%;
+      width: 31%;
+      height: 15%;
+      background: linear-gradient(175deg, #fff 18%, rgba(255, 255, 255, 0.45));
+      transform: rotate(-34deg);
+    }
+    .orb::after {
+      inset: auto 16% 11% auto;
+      width: 34%;
+      height: 19%;
+      border-bottom: 2px solid rgba(255, 255, 255, 0.86);
+      transform: rotate(-31deg);
+    }
+    .orb-1 {
+      --diameter: clamp(104px, 13vw, 188px);
+      --duration: 17s;
+      top: 128px; left: max(-20px, calc(50% - 592px));
+    }
+    .orb-2 {
+      --diameter: clamp(62px, 8vw, 110px);
+      --orb-petal: rgba(216, 174, 230, 0.61);
+      --orb-rim: rgba(179, 120, 190, 0.3);
+      --delay: -4s;
+      top: 112px; right: max(3px, calc(50% - 492px));
+    }
+    .orb-3 {
+      --diameter: clamp(108px, 15vw, 218px);
+      --orb-petal: rgba(253, 160, 185, 0.72);
+      --duration: 20s;
+      --delay: -8s;
+      top: 280px; right: max(-12px, calc(50% - 618px));
+    }
+    .orb-4 {
+      --diameter: clamp(44px, 5.6vw, 76px);
+      --duration: 14s;
+      --delay: -3s;
+      top: 384px; left: max(2px, calc(50% - 440px));
+    }
+    .orb-5 {
+      --diameter: clamp(26px, 4vw, 52px);
+      --duration: 19s;
+      --delay: -6s;
+      top: 508px; right: max(12px, calc(50% - 388px));
+    }
+    @keyframes bubble-drift {
+      from { transform: translate(0, 0); }
+      to { transform: translate(7px, -12px); }
+    }
 
-    @keyframes floatOrb {
-      0% { transform: translate(0, 0) scale(1); }
-      100% { transform: translate(32px, -38px) scale(1.07); }
+    @media (max-width: 920px) {
+      .orb-1 { left: -48px; top: 141px; }
+      .orb-2 { right: -19px; top: 140px; }
+      .orb-3 { right: -56px; top: 323px; }
+      .orb-4 { left: -12px; top: 421px; }
+      .orb-5 { right: 36px; top: 486px; }
     }
-    @keyframes riseBubble {
-      0% { transform: translateY(0px) translateX(0px) scale(1); }
-      50% { transform: translateY(-28px) translateX(14px) scale(1.04); }
-      100% { transform: translateY(18px) translateX(-12px) scale(0.97); }
+    @media (max-width: 640px) {
+      .orb-1 { top: 144px; left: -67px; opacity: 0.68; }
+      .orb-2 { top: 172px; right: -31px; opacity: 0.7; }
+      .orb-3 { top: 368px; right: -74px; opacity: 0.66; }
+      .orb-4 { top: 510px; left: -18px; opacity: 0.68; }
+      .orb-5 { top: 527px; right: 10px; opacity: 0.76; }
+      .blob-2 { opacity: 0.59; }
     }
-
-    @media (prefers-reduced-motion: reduce) { .blob, .orb { animation: none; } }
+    @media (prefers-reduced-motion: reduce) { .orb { animation: none; } }
 
     .container { max-width: 1040px; margin: 0 auto; padding: 0 24px; position: relative; z-index: 1; }
 
@@ -158,7 +217,7 @@
     }
     .tag {
       display: inline-block;
-      font-family: 'JetBrains Mono', monospace;
+      font-family: var(--mono);
       font-size: 0.78rem;
       text-transform: uppercase;
       letter-spacing: 0.08em;
@@ -241,6 +300,7 @@
       background: var(--surface);
       backdrop-filter: blur(14px);
       border: 1px solid var(--rose-border);
+      box-shadow: var(--surface-shadow);
       border-radius: 22px;
       padding: 22px;
       text-align: center;
@@ -250,7 +310,7 @@
 
     section { padding: 52px 0; }
     .sec-eyebrow {
-      font-family: 'JetBrains Mono', monospace;
+      font-family: var(--mono);
       font-size: 0.78rem;
       color: var(--rose);
       text-transform: uppercase;
@@ -315,7 +375,7 @@
       font-size: 0.92rem;
     }
     .mode-content code {
-      font-family: 'JetBrains Mono', monospace;
+      font-family: var(--mono);
       font-size: 0.8rem;
       background: var(--rose-soft);
       color: var(--rose-ink);
@@ -339,7 +399,7 @@
       display: inline-block;
       padding: 3px 9px;
       border-radius: 999px;
-      font-family: 'JetBrains Mono', monospace;
+      font-family: var(--mono);
       font-size: 0.73rem;
       font-weight: 600;
     }
