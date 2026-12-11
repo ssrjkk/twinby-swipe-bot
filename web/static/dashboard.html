@@ -240,9 +240,9 @@
     .metrics-note { margin: 0 0 14px; font-size: 0.9rem; color: var(--muted); }
     .stats {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: clamp(8px, 2vw, 16px);
-      margin: 0;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 16px;
+      margin: 20px 0 64px;
     }
     .stat-card {
       background: var(--surface);
@@ -250,12 +250,26 @@
       border: 1px solid var(--rose-border);
       box-shadow: var(--surface-shadow);
       border-radius: 22px;
+      padding: 22px;
+      text-align: center;
+    }
+    .stat-card b { display: block; font-size: 1.9rem; color: var(--rose); line-height: 1.1; margin-bottom: 6px; }
+    .stat-card span { font-size: 0.85rem; color: var(--muted); }
+
+    .stats.dashboard-stats {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: clamp(8px, 2vw, 16px);
+      margin: 0;
+    }
+    .dashboard-stats .stat-card {
       min-width: 0;
       padding: clamp(12px, 2.5vw, 20px);
       overflow-wrap: anywhere;
+      text-align: start;
     }
-    .stat-card dt { font-size: 0.88rem; color: var(--muted); line-height: 1.35; }
-    .stat-card dd { margin: 6px 0 0; font-size: clamp(1.45rem, 3vw, 1.9rem); font-weight: 800; color: var(--rose); line-height: 1.15; font-variant-numeric: tabular-nums; }
+    .dashboard-stats .stat-card dt { font-size: 0.88rem; color: var(--muted); line-height: 1.35; }
+    .dashboard-stats .stat-card dd { margin: 6px 0 0; font-size: clamp(1.45rem, 3vw, 1.9rem); font-weight: 800; color: var(--rose); line-height: 1.15; font-variant-numeric: tabular-nums; }
     .topbar-status-label { font-size: 0.82rem; font-weight: 700; color: var(--muted); }
 
     section { padding: 52px 0; }
@@ -532,7 +546,8 @@
       .panel-hero { padding-top: 34px; }
       section { padding: 34px 0; }
       .metrics { margin-bottom: 40px; padding: 0; }
-      .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .stats { margin-bottom: 40px; }
+      .stats.dashboard-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
   </style>
 </head>
@@ -571,7 +586,7 @@
     <section class="metrics" aria-labelledby="metricsTitle" aria-describedby="metricsNote">
       <h2 id="metricsTitle">Сводка</h2>
       <p class="metrics-note" id="metricsNote">Прочерк означает, что данные ещё не получены.</p>
-      <dl class="stats">
+      <dl class="stats dashboard-stats">
         <div class="stat-card"><dt>Обработано анкет</dt><dd id="kTotal">—</dd></div>
         <div class="stat-card"><dt>Отметок «нравится»</dt><dd id="kLikes">—</dd></div>
         <div class="stat-card"><dt>Совпадений</dt><dd id="kMatches">—</dd></div>
