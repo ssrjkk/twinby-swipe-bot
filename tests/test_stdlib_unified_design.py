@@ -426,16 +426,28 @@ class TestUnifiedDesignLanguage(unittest.TestCase):
         self.assertIn("btn.textContent = busyText", body)
         self.assertIn("btn.disabled = false", body, "кнопка не возвращается в активное состояние после ответа")
 
-    def test_19_landing_header_wraps_before_it_overflows(self) -> None:
-        """На 390px шапка обязана переноситься: без этого документ шире вьюпорта на 46px."""
+    def test_19_landing_navigation_has_four_mobile_slots_in_focus_order(self) -> None:
+        """Якоря остаются видимыми и доступны в том же порядке мышью и Tab."""
         static_idx = (ROOT / "web/static/index.html").read_text(encoding="utf-8")
         for name, src in (("index.html", LANDING), ("web/static/index.html", static_idx)):
-            media = re.search(r"@media \(max-width: 640px\) \{\s*(header\s*\{.*?)\}\s*\n", src, flags=re.DOTALL)
-            self.assertIsNotNone(media, f"{name}: нет мобильной правки шапки")
-            block = re.sub(r"\s+", " ", media.group(1))
-            self.assertIn("header { flex-wrap: wrap", block, f"{name}: header не переносится на мобильном")
-            self.assertIn("nav a { white-space: nowrap", block, f"{name}: пункты меню рвутся по словам")
-            self.assertNotIn("overflow-x: hidden", block, f"{name}: переполнение замазано, а не исправлено")
+            media = re.search(r"@media \(max-width: 640px\) \{\s*(\.landing-header\s*\{.*?\n    \})", src, flags=re.DOTALL)
+            self.assertIsNotNone(media, f"{name}: нет мобильной сетки шапки")
+            block = media.group(1)
+            self.assertIn("grid-template-columns: minmax(0, 1fr) auto", block)
+            self.assertIn("grid-template-columns: repeat(4, minmax(0, 1fr))", block)
+            self.assertIn("white-space: nowrap", block)
+            self.assertNotIn("overflow-x: hidden", block)
+            header = re.search(r'<header class="landing-header">(.*?)</header>', src, flags=re.DOTALL).group(1)
+            links = re.findall(r'<a href="([^"]+)"', header)
+            self.assertEqual(
+                links,
+                ["#top", "https://github.com/ssrjkk/twinby-swipe-bot", "#how", "#pure", "#platforms", "#agents"],
+            )
+            self.assertIn(".skip-link:focus { transform: none; }", src)
+            self.assertIn('href="#main-content" class="skip-link"', src)
+            self.assertIn('<main id="main-content" tabindex="-1">', src)
+            self.assertIn(".landing-header .gh-link, .landing-header nav a {", src)
+            self.assertIn("min-height: 44px;", src)
 
     def test_20_panel_button_never_leads_to_a_404(self) -> None:
         """На GitHub Pages панель не раздаётся, поэтому кнопка ведёт в «Быстрый старт», а локально — в /dashboard."""
@@ -444,9 +456,13 @@ class TestUnifiedDesignLanguage(unittest.TestCase):
         readme_anchor = "https://github.com/ssrjkk/twinby-swipe-bot#"
         self.assertIn(readme_anchor, LANDING, "нет запасной ссылки для GitHub Pages")
         self.assertIn("Запустить локально", LANDING, "подпись на Pages должна объяснять, что дальше")
+        self.assertIn("<noscript><style>.panel-cta { display: none !important; }</style></noscript>", LANDING)
+        self.assertIn('<noscript><a href="' + readme_anchor, LANDING, "без JS нужна ссылка на инструкцию")
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        slug = LANDING.split(readme_anchor, 1)[1].split("'")[0]
-        self.assertIn(f"## {slug.replace('-', ' ').capitalize()}", readme, f"якорь #{slug} ведёт в несуществующий раздел README")
+        slugs = re.findall(re.escape(readme_anchor) + r"""([^"']+)""", LANDING)
+        self.assertEqual(set(slugs), {"быстрый-старт"})
+        for slug in slugs:
+            self.assertIn(f"## {slug.replace('-', ' ').capitalize()}", readme, f"якорь #{slug} ведёт в несуществующий раздел README")
 
     def test_21_narrow_viewport_hero_type_is_clamped(self) -> None:
         for name, src in (("index.html", LANDING), ("dashboard.html", DASH)):
