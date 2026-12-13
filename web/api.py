@@ -239,7 +239,14 @@ def create_web_app(
 
     @app.get("/", response_class=HTMLResponse)
     async def serve_landing() -> HTMLResponse:
-        return HTMLResponse(content=(STATIC_DIR / "index.html").read_text(encoding="utf-8"))
+        landing_html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        # The static deployment has no /dashboard; the FastAPI landing does.
+        public_cta = (
+            '<a href="https://github.com/ssrjkk/twinby-swipe-bot#быстрый-старт" '
+            'class="btn-primary" data-panel-cta>Запустить локально</a>'
+        )
+        local_cta = '<a href="/dashboard" class="btn-primary" data-panel-cta>Открыть панель</a>'
+        return HTMLResponse(content=landing_html.replace(public_cta, local_cta, 1))
 
     @app.get("/dashboard", response_class=HTMLResponse)
     async def serve_dashboard() -> HTMLResponse:

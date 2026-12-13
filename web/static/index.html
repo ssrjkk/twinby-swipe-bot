@@ -528,7 +528,6 @@
     }
     footer a { color: var(--rose); text-decoration: none; }
   </style>
-  <noscript><style>.panel-cta { display: none !important; }</style></noscript>
 </head>
 <body>
   <div class="blobs" aria-hidden="true">
@@ -562,8 +561,7 @@
       <h1 id="hero-title">Ваши критерии.<br><em>Осмысленный</em> выбор.</h1>
       <p>Помощник для дейтинга с локальной панелью. Задайте свои критерии и посмотрите, почему анкета подходит или нет.</p>
       <div class="actions">
-        <a href="/dashboard" class="btn-primary panel-cta">Открыть панель</a>
-        <noscript><a href="https://github.com/ssrjkk/twinby-swipe-bot#быстрый-старт" class="btn-primary">Инструкция по запуску</a></noscript>
+        <a href="https://github.com/ssrjkk/twinby-swipe-bot#быстрый-старт" class="btn-primary" data-panel-cta>Запустить локально</a>
         <a href="#platforms" class="btn-secondary">Все 28 платформ</a>
       </div>
       <div class="trace" aria-label="Что учитывает помощник">
@@ -716,14 +714,6 @@
       document.getElementById('mode-display').innerHTML = modeTexts[key];
     }
 
-    // На GitHub Pages панель не раздаётся: её поднимает локальный FastAPI (`heart3 run`).
-    if (location.hostname.endsWith('github.io')) {
-      const panelLink = document.querySelector('a.btn-primary[href="/dashboard"]');
-      if (panelLink) {
-        panelLink.href = 'https://github.com/ssrjkk/twinby-swipe-bot#быстрый-старт';
-        panelLink.textContent = 'Запустить локально';
-      }
-    }
   </script>
 </body>
 </html>
