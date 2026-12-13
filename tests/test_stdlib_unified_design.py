@@ -2,6 +2,8 @@
 Проверки чисто текстовые и работают без единой внешней зависимости:
 `python -m unittest tests/test_stdlib_unified_design.py` или `pytest`.
 """
+import ast
+import asyncio
 import re
 import unittest
 from pathlib import Path
@@ -451,18 +453,27 @@ class TestUnifiedDesignLanguage(unittest.TestCase):
 
     def test_20_panel_button_never_leads_to_a_404(self) -> None:
         """На GitHub Pages панель не раздаётся, поэтому кнопка ведёт в «Быстрый старт», а локально — в /dashboard."""
-        self.assertIn('href="/dashboard"', LANDING, "разметка обязана оставаться рабочей под FastAPI")
-        self.assertIn("location.hostname.endsWith('github.io')", LANDING)
-        readme_anchor = "https://github.com/ssrjkk/twinby-swipe-bot#"
-        self.assertIn(readme_anchor, LANDING, "нет запасной ссылки для GitHub Pages")
-        self.assertIn("Запустить локально", LANDING, "подпись на Pages должна объяснять, что дальше")
-        self.assertIn("<noscript><style>.panel-cta { display: none !important; }</style></noscript>", LANDING)
-        self.assertIn('<noscript><a href="' + readme_anchor, LANDING, "без JS нужна ссылка на инструкцию")
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        slugs = re.findall(re.escape(readme_anchor) + r"""([^"']+)""", LANDING)
-        self.assertEqual(set(slugs), {"быстрый-старт"})
-        for slug in slugs:
-            self.assertIn(f"## {slug.replace('-', ' ').capitalize()}", readme, f"якорь #{slug} ведёт в несуществующий раздел README")
+        static = ROOT / "web" / "static"
+        readme_anchor = "https://github.com/ssrjkk/twinby-swipe-bot#быстрый-старт"
+        self.assertEqual((static / "index.html").read_text(encoding="utf-8"), LANDING)
+        self.assertEqual(re.findall(r'<a href="([^"]+)"[^>]* data-panel-cta>', LANDING), [readme_anchor])
+        self.assertNotIn('href="/dashboard"', LANDING, "Pages не должен ссылаться на отсутствующую панель")
+        self.assertIn("Запустить локально", LANDING)
+        self.assertIn("## Быстрый старт", (ROOT / "README.md").read_text(encoding="utf-8"))
+
+        # Use the actual route body without importing FastAPI in the stdlib suite.
+        api = ast.parse((ROOT / "web" / "api.py").read_text(encoding="utf-8"))
+        route = next(
+            node for node in ast.walk(api)
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "serve_landing"
+        )
+        route.decorator_list = []
+        scope = {"STATIC_DIR": static, "HTMLResponse": lambda *, content: content}
+        exec(compile(ast.Module(body=[route], type_ignores=[]), "<serve_landing>", "exec"), scope)
+        local = asyncio.run(scope["serve_landing"]())
+        self.assertEqual(re.findall(r'<a href="([^"]+)"[^>]* data-panel-cta>', local), ["/dashboard"])
+        self.assertIn("Открыть панель", local)
+        self.assertTrue((static / "dashboard.html").is_file())
 
     def test_21_narrow_viewport_hero_type_is_clamped(self) -> None:
         for name, src in (("index.html", LANDING), ("dashboard.html", DASH)):
