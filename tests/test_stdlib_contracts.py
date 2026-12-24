@@ -3,7 +3,6 @@
 """
 import ast
 import importlib.util
-import json
 import py_compile
 import re
 import shutil
@@ -110,10 +109,12 @@ class TestRepositoryContracts(unittest.TestCase):
         ]:
             self.assertTrue((ROOT / req).exists(), f"Missing required repo asset: {req}")
 
-        # Verify version parity across pyproject, api, cli, SESSION_STATE
-        st = json.loads((ROOT / "SESSION_STATE.json").read_text(encoding="utf-8"))
-        ver = st["version"]
-        self.assertIn(f'version = "{ver}"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        # Use the public project metadata, not private/local session artifacts.
+        pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        version_match = re.search(r'^version = "([^"]+)"$', pyproject, flags=re.M)
+        self.assertIsNotNone(version_match, "Missing project version in pyproject.toml")
+        assert version_match is not None
+        ver = version_match.group(1)
         self.assertIn(f'version="{ver}"', (ROOT / "web/api.py").read_text(encoding="utf-8"))
         self.assertIn(f"v{ver}", (ROOT / "cli.py").read_text(encoding="utf-8"))
 

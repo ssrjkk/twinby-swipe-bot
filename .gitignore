@@ -21,3 +21,7 @@ build/
 .coverage.*
 htmlcov/
 coverage.json
+
+# Local session artifacts; do not publish session state or transcripts.
+/SESSION_STATE.json
+/SESSION_TRANSCRIPT.md
