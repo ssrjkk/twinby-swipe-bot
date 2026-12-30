@@ -19,7 +19,7 @@ Telegram bot. The full Russian documentation is in [README.ru.md](README.ru.md).
 
 ## Tests
 
-`pytest` runs the full suite (140 tests), 53 of them are collected as a
+`pytest` runs the full suite (142 tests), 53 of them are collected as a
 standard-library set via `python -m unittest discover -s tests -p "test_stdlib_*.py"`,
 and 37 of those run without a single third-party package
 (`python scripts/check_stdlib_purity.py`). The remaining 16 sit in
